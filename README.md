@@ -1,5 +1,5 @@
 # pySolex-Scan
-
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25459980.svg)](https://doi.org/10.5281/zenodo.25459980)
 <img src="pySolex_Scan.png" width="128" alt="pySolex-Scan icon">
 
 Varredura automática do espectroheliógrafo **Sol'Ex** em forma de script para o **SharpCap** (IronPython),
@@ -99,3 +99,5 @@ avec vérification de la vitesse réelle. Interface en anglais, portugais, fran�
 **Italiano:** pySolex-Scan è uno script per SharpCap (IronPython) che automatizza le scansioni dello spettroeliografo
 Sol'Ex per montature a velocità fisse (es. OnStep), a favore o contro il moto apparente del Sole, con verifica della
 velocità reale. Interfaccia in inglese, portoghese, francese e italiano.
+## Como citar
+Andrade, L. H. C.; Lima, S. M. *pySolex-Scan: automatic scan for the Sol'Ex spectroheliograph* (v1.2.1). Zenodo, 2026. https://doi.org/10.5281/zenodo.25459980
