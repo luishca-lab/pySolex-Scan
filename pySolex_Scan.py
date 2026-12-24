@@ -13,24 +13,22 @@ Installation: SharpCap > Scripting > Run Script... > choose this file.
 A "pySolex-Scan" button appears on the SharpCap toolbar.
 
 Features
-  * Plan: records ~3 s with the current ROI, measures the real frame rate, computes
-    the ideal scan speed (1 px per frame), picks the highest FIXED mount speed
-    (e.g. OnStep guide rates) that does not exceed it and sets SharpCap's frame-rate limit.
-  * Scan RA+ / RA-: starts the SER recording and moves the mount in RA.
-      RA+ = WITH the Sun's apparent (diurnal) motion
-      RA- = AGAINST the Sun's apparent motion
-  * Stop: stops mount and recording, writes the info into the SER header and checks,
-    from the movie itself, whether the real speed matched the planned one.
-  * Sequence: N automatic scans, either alternating direction, or always in the same
-    direction (with / against the apparent motion). In single-direction mode the mount
-    returns to the start side at the "return speed" between scans, without recording.
+  * Plan (Sun CENTERED on the slit): measures the real frame rate and, the first time, crosses
+    the disc once in each direction without recording to MEASURE the real speed of the mount.
+    No assumption is made about what the driver does with the tracking during MoveAxis.
+    The scan step is chosen so that it does not exceed half the slit width (or 1 px).
+  * Scan RA+ (WITH the Sun's apparent motion) / RA- (AGAINST): if the Sun is on the slit, the
+    mount first leaves the disc without recording; then it records the whole disc and stops when
+    the live brightness shows that the Sun has left the slit.
+  * Sequence: N scans, alternating or always in the same direction.
+  * Stop: stops mount and recording.
   * N/S/E/W arrows to center the Sun (configurable centering speed).
   * Interface in English, Português, Français or Italiano (selector at the bottom;
     the choice is remembered in pySolex_Scan_language.txt in the APPDATA folder).
 
 Run one script at a time: align with pySolex-Foccus, close it, then open this one.
 """
-VERSION = "1.2.1"
+VERSION = "1.4.1"
 AUTHOR = "L. H. C. Andrade & S. M. Lima"
 
 import os
@@ -57,13 +55,16 @@ CFG = dict(
     observer="Luis Andrade",
     instrument="Sol'Ex 2400 l/mm, slit 7 um",
     telescope="Celestron 90 mm, f=500 mm",
+    slit_um=7.0,            # slit width (um); also read from the Instrument text ("slit 7 um")
     f_tel=500.0,            # mm
     f_col=80.0,             # mm (Sol'Ex collimator)
     f_cam=125.0,            # mm (Sol'Ex camera lens)
     rates="0.25 0.5 1 2 4 8",   # fixed mount speeds (x sidereal), e.g. OnStep guide rates
     center_rate=8.0,        # speed of the centering arrows
     return_rate=8.0,        # speed used to go back between same-direction scans
-    margin=0.15,            # fraction of the diameter before and after the disc
+    start_margin=0.02,      # automatic edges: sky left before the disc (fraction of diameter)
+    start_rate=4.0,         # automatic edges: maximum speed used to leave the disc
+    margin=0.08,            # fraction of the diameter before and after the disc
     test_s=3.0,             # duration of the frame-rate test
 )
 
@@ -79,14 +80,54 @@ STR = {
     "title":        {"en": "Sol'Ex – Scan", "pt": "Sol'Ex – Varredura", "fr": "Sol'Ex – Balayage", "it": "Sol'Ex – Scansione"},
     "language":     {"en": "Language", "pt": "Idioma", "fr": "Langue", "it": "Lingua"},
     "g_center":     {"en": "Center (arrows)", "pt": "Centrar (setas)", "fr": "Centrer (flèches)", "it": "Centrare (frecce)"},
+    "positioning":  {"en": "Step 1: leaving the disc, NOT recording (it moves the opposite way first).",
+                     "pt": "Passo 1: saindo do disco, SEM gravar (é normal ir primeiro no sentido contrário).",
+                     "fr": "Étape 1 : sortie du disque, SANS enregistrer (d'abord dans le sens inverse).",
+                     "it": "Passo 1: uscita dal disco, SENZA registrare (prima nel senso opposto)."},
+    "recentering":  {"en": "Going back to the center of the Sun...", "pt": "Voltando ao centro do Sol...",
+                     "fr": "Retour au centre du Soleil...", "it": "Ritorno al centro del Sole..."},
+    "back":         {"en": "Going back to the start side, NOT recording...", "pt": "Voltando ao lado inicial, SEM gravar...",
+                     "fr": "Retour au côté de départ, SANS enregistrer...", "it": "Ritorno al lato iniziale, SENZA registrare..."},
+    "cal_start":    {"en": "Measuring the real mount speed: crossing the Sun once each way (~1-2 min).",
+                     "pt": "Medindo a velocidade real da montagem: atravesso o Sol uma vez em cada sentido (~1-2 min).",
+                     "fr": "Mesure de la vitesse réelle : une traversée du Soleil dans chaque sens (~1-2 min).",
+                     "it": "Misuro la velocità reale: un attraversamento del Sole per senso (~1-2 min)."},
+    "cal_pass":     {"en": "Measured %s: command %g× → real %.2f×", "pt": "Medido %s: comando %g× → real %.2f×",
+                     "fr": "Mesuré %s : commande %g× → réelle %.2f×", "it": "Misurato %s: comando %g× → reale %.2f×"},
+    "cal_bad":      {"en": "Speed measurement failed. Center the Sun on the slit and plan again.",
+                     "pt": "Não consegui medir a velocidade. Centre o Sol na fenda e planeje de novo.",
+                     "fr": "Mesure de vitesse impossible. Centrez le Soleil sur la fente et replanifiez.",
+                     "it": "Misura della velocità fallita. Centra il Sole sulla fenditura e ripianifica."},
+    "choice":       {"en": "%s: command %g× → real speed %.2f×, disc in %.0f s", "pt": "%s: comando %g× → velocidade real %.2f×, disco em %.0f s",
+                     "fr": "%s : commande %g× → vitesse réelle %.2f×, disque en %.0f s", "it": "%s: comando %g× → velocità reale %.2f×, disco in %.0f s"},
+    "expo_tip":     {"en": "Low frame rate (%.0f fps). To scan at 4×: exposure below %.0f ms (raise the gain).",
+                     "pt": "Taxa de quadros baixa (%.0f q/s). Para varrer a 4×: exposição abaixo de %.0f ms (aumente o ganho).",
+                     "fr": "Cadence faible (%.0f i/s). Pour balayer à 4× : exposition sous %.0f ms (augmentez le gain).",
+                     "it": "Frame rate basso (%.0f fps). Per scansionare a 4×: esposizione sotto %.0f ms (aumenta il guadagno)."},
+    "step_info":    {"en": "Scan speed for a step of %.2f\": %.2f×", "pt": "Velocidade para passo de %.2f\": %.2f×",
+                     "fr": "Vitesse pour un pas de %.2f\" : %.2f×", "it": "Velocità per un passo di %.2f\": %.2f×"},
+    "real_live":    {"en": "Whole disc recorded. Real speed %.2f× (expected %.2f×)", "pt": "Disco inteiro gravado. Velocidade real %.2f× (prevista %.2f×)",
+                     "fr": "Disque entier enregistré. Vitesse réelle %.2f× (prévue %.2f×)", "it": "Disco intero registrato. Velocità reale %.2f× (prevista %.2f×)"},
+    "stall":        {"en": "The camera delivered no frames for %.1f s: this scan has a gap (disk or USB too slow).",
+                     "pt": "A câmera ficou %.1f s sem entregar quadros: esta varredura tem uma falha (disco ou USB lento).",
+                     "fr": "La caméra n'a livré aucune image pendant %.1f s : balayage avec un trou (disque ou USB trop lent).",
+                     "it": "La camera non ha fornito frame per %.1f s: scansione con un vuoto (disco o USB lento)."},
+    "learned":      {"en": "Speed noted: %s command %g× = real %.2f×.", "pt": "Velocidade anotada: %s comando %g× = real %.2f×.",
+                     "fr": "Vitesse notée : %s commande %g× = réelle %.2f×.", "it": "Velocità annotata: %s comando %g× = reale %.2f×."},
+    "no_edge":      {"en": "Edge of the Sun not found in %.0f s: stopped. Center the Sun and try again.",
+                     "pt": "Borda do Sol não encontrada em %.0f s: parei. Centre o Sol e tente de novo.",
+                     "fr": "Bord du Soleil introuvable en %.0f s : arrêt. Centrez le Soleil et réessayez.",
+                     "it": "Bordo del Sole non trovato in %.0f s: fermato. Centra il Sole e riprova."},
+    "no_live":      {"en": "No live brightness from the camera: stopped. Is the preview running?",
+                     "pt": "Sem imagem ao vivo da câmera: parei. A pré-visualização está ligada?",
+                     "fr": "Pas d'image en direct : arrêt. L'aperçu est-il actif ?",
+                     "it": "Nessuna immagine dal vivo: fermato. L'anteprima è attiva?"},
     "stop":         {"en": "STOP", "pt": "PARAR", "fr": "STOP", "it": "STOP"},
     "speed":        {"en": "Speed ×", "pt": "Veloc. ×", "fr": "Vitesse ×", "it": "Veloc. ×"},
     "ra_note":      {"en": "RA+ = with the Sun's motion", "pt": "AR+ = a favor do movimento do Sol",
                      "fr": "AD+ = dans le sens du Soleil", "it": "AR+ = nel senso del moto del Sole"},
     "g_scan":       {"en": "Scan", "pt": "Varredura", "fr": "Balayage", "it": "Scansione"},
     "plan":         {"en": "1) Plan", "pt": "1) Planejar", "fr": "1) Planifier", "it": "1) Pianificare"},
-    "track":        {"en": "+1× (compensate tracking)", "pt": "+1× (compensar acompanhamento)",
-                     "fr": "+1× (compenser le suivi)", "it": "+1× (compensare inseguimento)"},
     "scan_with":    {"en": "2) Scan RA+\n(with motion)", "pt": "2) Varrer AR+\n(a favor)",
                      "fr": "2) Balayer AD+\n(avec le mvt)", "it": "2) Scansione AR+\n(a favore)"},
     "scan_against": {"en": "2) Scan RA−\n(against)", "pt": "2) Varrer AR−\n(contra)",
@@ -150,16 +191,6 @@ STR = {
                      "pt": "Taxa real: %.1f q/s | escala %.3f\"/px | Sol %.0f\" (%.0f px), dec %.1f°",
                      "fr": "Cadence réelle : %.1f i/s | échelle %.3f\"/px | Soleil %.0f\" (%.0f px), déc %.1f°",
                      "it": "Frame rate reale: %.1f fps | scala %.3f\"/px | Sole %.0f\" (%.0f px), dec %.1f°"},
-    "v_ideal":      {"en": "Ideal speed (1 px/frame): %.2f×", "pt": "Velocidade ideal (1 px/quadro): %.2f×",
-                     "fr": "Vitesse idéale (1 px/image) : %.2f×", "it": "Velocità ideale (1 px/frame): %.2f×"},
-    "no_fit":       {"en": "No fixed speed fits. Reduce the ROI height or the exposure to increase the frame rate and plan again.",
-                     "pt": "Nenhuma velocidade fixa cabe. Diminua a altura da ROI ou a exposição para aumentar a taxa de quadros e planeje de novo.",
-                     "fr": "Aucune vitesse fixe ne convient. Réduisez la hauteur de la ROI ou l'exposition pour augmenter la cadence, puis replanifiez.",
-                     "it": "Nessuna velocità fissa adatta. Riduci l'altezza della ROI o l'esposizione per aumentare il frame rate e ripianifica."},
-    "selected":     {"en": "Selected: %g×  → disc crosses in %.0f s; target %.1f fps",
-                     "pt": "Escolhida: %g×  → disco atravessa em %.0f s; alvo %.1f q/s",
-                     "fr": "Choisie : %g×  → le disque traverse en %.0f s ; cible %.1f i/s",
-                     "it": "Scelta: %g×  → il disco attraversa in %.0f s; obiettivo %.1f fps"},
     "no_limit":     {"en": "No frame-rate limit ≥ target; leave it at 'Maximum'.",
                      "pt": "Sem limite de quadros ≥ alvo; deixe em 'Maximum'.",
                      "fr": "Aucune limite de cadence ≥ cible ; laissez sur 'Maximum'.",
@@ -171,10 +202,6 @@ STR = {
                      "fr": "Réglez la limite de cadence à la main à ~%.0f i/s (%s)",
                      "it": "Imposta a mano il limite di frame rate a ~%.0f fps (%s)"},
     "bad_speed":    {"en": "Invalid speed.", "pt": "Velocidade inválida.", "fr": "Vitesse invalide.", "it": "Velocità non valida."},
-    "scan_started": {"en": "Scan %s started (%s, command %g)",
-                     "pt": "Varredura %s iniciada (%s, comando %g)",
-                     "fr": "Balayage %s démarré (%s, commande %g)",
-                     "it": "Scansione %s avviata (%s, comando %g)"},
     "with":         {"en": "with the apparent motion", "pt": "a favor do movimento aparente",
                      "fr": "dans le sens du mouvement apparent", "it": "a favore del moto apparente"},
     "against":      {"en": "against the apparent motion", "pt": "contra o movimento aparente",
@@ -187,42 +214,12 @@ STR = {
                      "fr": "En-tête SER non mis à jour : ", "it": "Intestazione SER non aggiornata: "},
     "renamed":      {"en": "Renamed: ", "pt": "Renomeado: ", "fr": "Renommé : ", "it": "Rinominato: "},
     "not_renamed":  {"en": "Not renamed: ", "pt": "Não renomeei: ", "fr": "Non renommé : ", "it": "Non rinominato: "},
-    "disc":         {"en": "Disc: frames %d → %d of %d; transit %.1f s", "pt": "Disco: quadros %d → %d de %d; passagem %.1f s",
-                     "fr": "Disque : images %d → %d sur %d ; passage %.1f s", "it": "Disco: frame %d → %d di %d; transito %.1f s"},
-    "incomplete":   {"en": "The movie started or ended with the disc on the slit: measurement unreliable.",
-                     "pt": "O filme começou ou terminou com o disco na fenda: medida não confiável.",
-                     "fr": "La vidéo commence ou finit avec le disque sur la fente : mesure peu fiable.",
-                     "it": "Il filmato inizia o finisce con il disco sulla fenditura: misura non affidabile."},
-    "real_speed":   {"en": "Real speed %.2f× (commanded %g×); %.2f px/frame",
-                     "pt": "Velocidade real %.2f× (comandada %g×); %.2f px/quadro",
-                     "fr": "Vitesse réelle %.2f× (commandée %g×) ; %.2f px/image",
-                     "it": "Velocità reale %.2f× (comandata %g×); %.2f px/frame"},
-    "factor":       {"en": "  → factor %.2f: disc will come out %s", "pt": "  → fator %.2f: disco sairá %s",
-                     "fr": "  → facteur %.2f : disque %s", "it": "  → fattore %.2f: disco risulterà %s"},
-    "squashed":     {"en": "squashed", "pt": "achatado", "fr": "aplati", "it": "schiacciato"},
-    "stretched":    {"en": "stretched", "pt": "esticado", "fr": "étiré", "it": "allungato"},
-    "toggle_1x":    {"en": "Difference ≈ 1×: toggle the '+1×' box.", "pt": "Diferença ≈ 1×: inverta a caixa '+1×'.",
-                     "fr": "Différence ≈ 1× : inversez la case '+1×'.", "it": "Differenza ≈ 1×: inverti la casella '+1×'."},
-    "no_check":     {"en": "Speed check not performed: ", "pt": "Conferência não realizada: ",
-                     "fr": "Vérification non effectuée : ", "it": "Verifica non eseguita: "},
     "plan_first":   {"en": "Plan first (button 1).", "pt": "Faça primeiro o planejamento (botão 1).",
                      "fr": "Planifiez d'abord (bouton 1).", "it": "Pianifica prima (pulsante 1)."},
     "seq_start":    {"en": "Sequence of %d scans – %s.", "pt": "Sequência de %d varreduras – %s.",
                      "fr": "Séquence de %d balayages – %s.", "it": "Sequenza di %d scansioni – %s."},
-    "seq_hint":     {"en": "Start with the Sun OUTSIDE the slit, on the side where it will enter (first scan: %s).",
-                     "pt": "Comece com o Sol FORA da fenda, do lado por onde ele vai entrar (1ª varredura: %s).",
-                     "fr": "Commencez avec le Soleil HORS de la fente, du côté où il va entrer (1er balayage : %s).",
-                     "it": "Inizia con il Sole FUORI dalla fenditura, dal lato da cui entrerà (1ª scansione: %s)."},
-    "seq_return":   {"en": "Between scans the mount returns at %g× without recording.",
-                     "pt": "Entre as varreduras a montagem volta a %g× sem gravar.",
-                     "fr": "Entre les balayages, la monture revient à %g× sans enregistrer.",
-                     "it": "Tra le scansioni la montatura ritorna a %g× senza registrare."},
     "seq_item":     {"en": "Scan %d/%d (%s): %.0f s", "pt": "Varredura %d/%d (%s): %.0f s",
                      "fr": "Balayage %d/%d (%s) : %.0f s", "it": "Scansione %d/%d (%s): %.0f s"},
-    "no_return":    {"en": "Cannot return: mount not connected.", "pt": "Não consigo voltar: montagem não conectada.",
-                     "fr": "Retour impossible : monture non connectée.", "it": "Impossibile ritornare: montatura non collegata."},
-    "returning":    {"en": "Returning (%s at %g×) for %.1f s...", "pt": "Voltando (%s a %g×) por %.1f s...",
-                     "fr": "Retour (%s à %g×) pendant %.1f s...", "it": "Ritorno (%s a %g×) per %.1f s..."},
     "seq_done":     {"en": "Sequence completed.", "pt": "Sequência concluída.", "fr": "Séquence terminée.",
                      "it": "Sequenza completata."},
     "lang_set":     {"en": "Language: English", "pt": "Idioma: Português", "fr": "Langue : Français",
@@ -349,6 +346,77 @@ def seq_direction(mode, k):
     if mode == 2:
         return "RA-"
     return "RA+" if k % 2 == 0 else "RA-"
+
+
+def scan_step(scale, slit_um, f_tel):
+    """Largest useful scan step (arcsec): half the slit width on the sky, but at least 1 px."""
+    return max(scale, 0.5 * 206265.0 * slit_um * 1e-3 / f_tel)
+
+
+def solve_mount(v_plus, v_minus, cmd):
+    """From the real speeds measured for the same command in the two directions returns
+    (gain, offset, swap). real(RA-) = gain*c + offset ; real(RA+) = gain*c - offset.
+    When the driver stops the tracking during MoveAxis, the pass AGAINST the apparent motion is
+    the faster one (offset = +1). A negative offset means that the axis is reversed (swap)."""
+    gain = 0.5 * (v_plus + v_minus) / cmd
+    off = 0.5 * (v_minus - v_plus)
+    if abs(gain - 1) < 0.08:
+        gain = 1.0
+    for k in (-1.0, 0.0, 1.0):
+        if abs(off - k) < 0.35:
+            off = k
+    swap = off < -0.5
+    return gain, abs(off) if swap else off, swap
+
+
+def choose_rate(rates, target, gain, offset, direction, measured=None):
+    """Fixed command whose REAL speed is the highest one not above target (+10 %); if there is
+    none, the slowest one that really moves. Returns (command, real speed) or None."""
+    sg = 1.0 if direction == "RA-" else -1.0
+    measured = measured or {}          # {(direction, command): real speed} from previous scans
+    opts = [(measured.get((direction, c), gain * c + sg * offset), c) for c in rates]
+    opts = [o for o in opts if o[0] >= 0.3]
+    if not opts:
+        return None
+    good = [o for o in opts if o[0] <= 1.1 * target]
+    r, c = max(good) if good else min(opts)
+    return c, r
+
+
+class EdgeWatch(object):
+    """Follows the live mean brightness and tells when the disc has left the slit.
+    levels are (time, brightness); lo/hi may come from a previous pass."""
+
+    def __init__(self, t0, window, lo=None, hi=None):
+        self.t0 = t0
+        self.window = window      # s; time to cross ~3 % of the disc
+        self.lo = lo
+        self.hi = hi
+        self.data = []
+        self.t_out = None         # disc has left the slit (confirmed by the plateau)
+        self.t_mid = None         # last moment above half brightness (0.067 D before the limb)
+        self.seen_disc = False    # set to True by the caller when starting on the disc
+        self.t_in = None          # disc has entered the slit (needs known lo/hi)
+
+    def add(self, t, v):
+        self.lo = v if self.lo is None else min(self.lo, v)
+        self.hi = v if self.hi is None else max(self.hi, v)
+        self.data.append((t, v))
+        while self.data and self.data[0][0] < t - 1.5 * self.window:
+            self.data.pop(0)
+        mid = 0.5 * (self.lo + self.hi)
+        contrast = self.hi > 1.2 * self.lo and self.hi > 0
+        if v > mid and contrast and self.t_in is None:
+            self.t_in = t
+        if self.t_out is None and contrast and v < mid and self.seen_disc:
+            recent = [b for (a, b) in self.data if a >= t - self.window]
+            if (self.data[0][0] <= t - self.window and len(recent) >= 3
+                    and max(recent) - min(recent) < 0.04 * (self.hi - self.lo)):
+                self.t_out = t
+        if v > mid and contrast:
+            self.seen_disc = True
+        if v > mid or self.t_mid is None:
+            self.t_mid = t
 
 
 def return_time(scan_seconds, v_scan, v_return):
@@ -519,12 +587,21 @@ class ScanWindow(Form):
         self.plan = None          # planning result
         self.scan_dir = None      # "RA+" or "RA-"
         self.t_start = None
-        self.seq_total = 0
-        self.seq_done = 0
-        self.seq_mode = 0
-        self.seq_last_dur = 0.0
-        self.saved_tracking = None
+        self.saved_tracking = True
         self.test_created_settings = False
+        self.fps = None           # measured frame rate
+        self.cal = None           # (gain, offset) of the mount, measured by Plan
+        self.sgn = {"RA+": -1.0, "RA-": 1.0}   # sign of MoveAxis for each direction
+        self.cal_v = {}
+        self.measured = {}        # {(direction, command): real speed} learned from the scans
+        self.queue = []           # passes to do: (phase, direction)
+        self.phase = None         # pos / cal / scan / back / center / wait
+        self.watch = None
+        self.watch_cam = None
+        self.samples = []         # filled by the camera thread
+        self.last = None          # last (time, brightness)
+        self.t_sample = 0.0
+        self.levels = (None, None)
         self._tx = []             # (control, key) pairs translated on language change
 
         self._build()
@@ -596,16 +673,11 @@ class ScanWindow(Form):
         self.btn_plan = self._btn(g2, "plan", 10, 20, 110, 32, self.on_plan, True)
         self._lbl(g2, "speed", 128, 26)
         self.t_rate = self._txt(g2, "1", 200, 23, 40)
-        self.chk_track = CheckBox()
-        self.chk_track.Location = Point(10, 56)
-        self.chk_track.AutoSize = True
-        g2.Controls.Add(self.chk_track)
-        self._reg(self.chk_track, "track")
-        self._btn(g2, "scan_with", 10, 78, 110, 40, lambda a, b: self.start_scan("RA+"), True)
-        self._btn(g2, "scan_against", 130, 78, 110, 40, lambda a, b: self.start_scan("RA-"), True)
+        self._btn(g2, "scan_with", 10, 78, 110, 40, lambda a, b: self.on_single("RA+"), True)
+        self._btn(g2, "scan_against", 130, 78, 110, 40, lambda a, b: self.on_single("RA-"), True)
         self._lbl(g2, "sequence", 10, 126)
         self.n_seq = NumericUpDown()
-        self.n_seq.Minimum = 2
+        self.n_seq.Minimum = 1
         self.n_seq.Maximum = 99
         self.n_seq.Value = 10
         self.n_seq.Location = Point(85, 124)
@@ -750,40 +822,54 @@ class ScanWindow(Form):
         m.MoveAxis(axis, rate)
         return True
 
-    def _halt_mount(self):
+    def _halt_ra(self):
+        """Stops RA only: through ASCOM Device Hub each MoveAxis call can block for seconds."""
         m = self.mount()
         if m is None:
             return
-        for ax in (0, 1):
-            try:
-                m.MoveAxis(ax, 0)
-            except Exception:
-                pass
+        try:
+            m.MoveAxis(0, 0)
+        except Exception as ex:
+            self.err(str(ex))
+        try:
+            if self.saved_tracking and not m.Tracking:
+                m.Tracking = True
+        except Exception:
+            pass
+
+    def _halt_mount(self):
+        self._halt_ra()
+        m = self.mount()
+        if m is None:
+            return
+        try:
+            m.MoveAxis(1, 0)
+        except Exception:
+            pass
         try:
             if m.Slewing:
                 m.Stop()
         except Exception:
             pass
-        if self.saved_tracking is not None:
-            try:
-                m.Tracking = self.saved_tracking
-            except Exception:
-                pass
 
     # ---------------- centering ----------------
     def nudge(self, axis, sign):
-        if self.camera().Capturing:
+        if self.camera().Capturing or self.phase is not None:
             self.warn(T("rec_running"))
             return
         v = to_float(self.t_center.Text, CFG["center_rate"])
-        if self._move(axis, sign * v):
+        if axis == 0:
+            cmd = v * self.sgn["RA+" if sign < 0 else "RA-"]
+        else:
+            cmd = sign * v
+        if self._move(axis, cmd):
             name = {(0, -1): T("RA+"), (0, 1): T("RA-"), (1, 1): "DEC+", (1, -1): "DEC−"}[(axis, sign)]
             self.log(T("moving") % (name, v))
 
     # ---------------- planning ----------------
     def on_plan(self, sender, args):
         cam = self.camera()
-        if cam.Capturing:
+        if cam.Capturing or self.phase is not None:
             self.warn(T("rec_running"))
             return
         sc = _sc()
@@ -795,9 +881,11 @@ class ScanWindow(Form):
         except Exception:
             self.test_created_settings = False
         self.btn_plan.BackColor = Color.Gold
+        self._free_frame_rate()
         self.log(T("fps_test") % CFG["test_s"])
         cam.PrepareToCapture()
         cam.RunCapture()
+        self.t_start = time.time()
         self.timer_mode = "plan"
         self.timer.Interval = int(1000 * CFG["test_s"])
         self.timer.Start()
@@ -832,25 +920,71 @@ class ScanWindow(Form):
         if not fps:
             self.err(T("fps_missing"))
             return
+        self.fps = fps
+        if self.cal is None:
+            self.log(T("cal_start"), Color.Blue)
+            self.cal_v = {}
+            self.levels = (None, None)
+            self._run([("pos", "RA-"), ("cal", "RA+"), ("cal", "RA-"), ("center", "RA+")])
+        else:
+            self._choose_speed()
+
+    def _rates(self):
+        try:
+            return parse_rates(self.t_rates.Text)
+        except Exception:
+            self.err(T("bad_rates"))
+            return []
+
+    def _choose_speed(self):
         eph = solar_ephemeris(julian_day_utc())
         f_tel, f_col, f_cam = self.optics()
         scale = image_scale(self.pixel_um(), f_tel, f_col, f_cam)
+        m = re.search(r"slit\s*(\d+(?:[.,]\d+)?)", self.t_ins.Text, re.I)
+        slit = to_float(m.group(1), CFG["slit_um"]) if m else CFG["slit_um"]
+        step = scan_step(scale, slit, f_tel)
+        sky = SIDEREAL * math.cos(eph["dec"])          # arcsec/s at 1x
+        target = step * self.fps / sky
+        self.log(T("plan_info") % (self.fps, scale, eph["diam"], eph["diam"] / scale,
+                                   math.degrees(eph["dec"])))
+        self.log(T("step_info") % (step, target))
+        self.t_rate.Text = "%.1f" % min(target, 8.0)
+        self.plan = dict(step=step, sky=sky)
+        fastest = 0.0
+        for d in ("RA+", "RA-"):
+            ch = self._command(d)
+            if ch is None:
+                self.err(T("bad_speed"))
+                self.plan = None
+                return
+            fastest = max(fastest, ch[1])
+            self.log(T("choice") % (T(d), ch[0], ch[1], eph["diam"] / (sky * ch[1])), Color.DarkGreen)
+        if target < 3.0:
+            self.warn(T("expo_tip") % (self.fps, 1000.0 * step / (4.0 * sky)))
+        self._set_frame_limit(fastest * sky / step)
+
+    def _command(self, direction):
+        """(command, real speed) for the speed typed in the window."""
+        v = to_float(self.t_rate.Text, 0.0)
+        if v <= 0 or self.cal is None:
+            return None
+        return choose_rate(self._rates(), v, self.cal[0], self.cal[1], direction,
+                           self.measured)
+
+    def _free_frame_rate(self):
+        """Removes the limit set by a previous plan, otherwise the test would measure the limit."""
         try:
-            rates = parse_rates(self.t_rates.Text)
+            ctl = self.camera().Controls.FrameRateLimit
+            best, best_v = None, -1.0
+            for val in ctl.AvailableValues:
+                m = re.search(r"\d+(?:[.,]\d+)?", str(val))
+                v = float(m.group(0).replace(",", ".")) if m else 1e9
+                if v > best_v:
+                    best, best_v = val, v
+            if best is not None:
+                ctl.Value = best
         except Exception:
-            self.err(T("bad_rates"))
-            return
-        p = plan_scan(fps, scale, eph["dec"], eph["diam"], rates)
-        self.log(T("plan_info") % (fps, scale, eph["diam"], eph["diam"] / scale, math.degrees(eph["dec"])))
-        self.log(T("v_ideal") % p["v_ideal"])
-        if p["rate"] is None:
-            self.err(T("no_fit"))
-            self.plan = None
-            return
-        self.plan = p
-        self.t_rate.Text = "%g" % p["rate"]
-        self.log(T("selected") % (p["rate"], p["t_disc"], p["fps_target"]), Color.DarkGreen)
-        self._set_frame_limit(p["fps_target"])
+            pass
 
     def _set_frame_limit(self, target):
         try:
@@ -871,79 +1005,231 @@ class ScanWindow(Form):
         except Exception as ex:
             self.warn(T("limit_manual") % (target, ex))
 
-    # ---------------- scanning ----------------
-    def _rate_cmd(self, direction, v):
-        """MoveAxis command for a sky speed v (× sidereal) in the given direction."""
-        if v <= 0:
-            return None
-        if direction == "RA+":
-            return -(v - 1) if (self.chk_track.Checked and abs(v - 1) > 1e-9) else -v
-        return (v + 1) if self.chk_track.Checked else v
+    # ---------------- passes over the Sun ----------------
+    def _on_frame(self, sender, args):
+        """Camera thread: keeps the mean of ~10 frames per second. Must never raise."""
+        try:
+            now = time.time()
+            if now - self.t_sample < 0.09:
+                return
+            self.t_sample = now
+            st = args.Frame.GetStats()
+            try:
+                mean = float(st.Item1)
+            except Exception:
+                mean = float(st[0])
+            self.last = (now, mean)
+            if self.phase is not None:
+                self.samples.append(self.last)
+        except Exception:
+            pass
 
-    def start_scan(self, direction):
-        cam = self.camera()
-        if cam.Capturing:
-            self.warn(T("rec_running"))
-            return False
-        v = to_float(self.t_rate.Text, 0.0)
-        rate = self._rate_cmd(direction, v)
-        if rate is None:
-            self.err(T("bad_speed"))
-            return False
+    def _watch_on(self):
+        self._watch_off()
+        try:
+            cam = self.camera()
+            cam.FrameCaptured += self._on_frame
+            self.watch_cam = cam
+        except Exception as ex:
+            self.err(str(ex))
+
+    def _watch_off(self):
+        if self.watch_cam is not None:
+            try:
+                self.watch_cam.FrameCaptured -= self._on_frame
+            except Exception:
+                pass
+            self.watch_cam = None
+
+    def _run(self, queue):
+        """Runs a list of passes: pos (center -> outside), cal (crosses, measuring the speed),
+        scan (crosses, recording), back (crosses), center (outside -> center)."""
         m = self.mount()
         if m is None:
             self.err(T("mount_nc"))
-            return False
+            return
         try:
-            self.saved_tracking = m.Tracking
+            self.saved_tracking = bool(m.Tracking)
         except Exception:
-            self.saved_tracking = None
-        cam.PrepareToCapture()
-        cam.RunCapture()
-        m.MoveAxis(0, rate)
-        self.scan_dir = direction
-        self.t_start = time.time()
-        self.log(T("scan_started") % (T(direction), T("with") if direction == "RA+" else T("against"), rate),
-                 Color.Blue)
-        return True
+            self.saved_tracking = True
+        if self.watch_cam is None:
+            self._watch_on()
+        self.queue = list(queue)
+        self.scan_no = 0
+        self.scan_n = len([q for q in queue if q[0] == "scan"])
+        self._next_pass()
 
-    def on_stop(self, sender, args):
-        if self.seq_total > 0:
-            self.seq_total = 0
-            self.timer.Stop()
-            self.timer_mode = None
-            self.warn(T("seq_stopped"))
-        self._end_scan()
-
-    def _end_scan(self):
+    def _abort(self):
+        """Stops everything; the recording is closed first because stopping the mount is slow."""
+        self.timer.Stop()
+        self.timer_mode = None
+        self.phase = None
+        self.queue = []
+        self._stop_recording()
         self._halt_mount()
+
+    def _next_pass(self):
+        if not self.queue:
+            self.phase = None
+            self.log(T("seq_done"), Color.DarkGreen)
+            if len(self.cal_v) == 2 and self.cal is None:
+                self._finish_cal()
+            return
+        phase, d = self.queue.pop(0)
+        eph = solar_ephemeris(julian_day_utc())
+        t1 = eph["diam"] / (SIDEREAL * math.cos(eph["dec"]))      # s for one diameter at real 1x
+        if phase == "scan":
+            ch = self._command(d)
+            if ch is None:
+                self.err(T("bad_speed"))
+                self._abort()
+                return
+            c, real = ch
+        else:
+            c = to_float(self.t_ret.Text, CFG["return_rate"])
+            c = max(c, CFG["start_rate"])
+            if phase in ("pos", "cal"):
+                c = CFG["start_rate"]           # 4x: the +-1x of the tracking is easy to measure
+            real = c
+            if self.cal is not None:
+                real = self.cal[0] * c + self.cal[1] * (1.0 if d == "RA-" else -1.0)
+        self.p_cmd, self.p_real, self.p_dir = c, real, d
+        self.p_disc = t1 / real                                  # expected time per diameter
+        marg = max(0.02, to_float(self.t_marg.Text, 100 * CFG["margin"]) / 100.0)
+        if phase != "scan":
+            marg = CFG["start_margin"]
+        self.p_marg = marg * self.p_disc
+        self.p_max = (3.0 if phase == "scan" else 2.5) * self.p_disc + 15.0
+        if phase == "scan":
+            self.scan_no += 1
+            self.log(T("seq_item") % (self.scan_no, self.scan_n, T(d), self.p_disc), Color.Blue)
+            cam = self.camera()
+            cam.PrepareToCapture()
+            cam.RunCapture()
+            self.scan_dir = d
+            self.t_start = time.time()
+        elif phase == "center":
+            self.log(T("recentering"))
+        elif phase in ("pos", "back"):
+            self.log(T("positioning" if phase == "pos" else "back"))
+        lo, hi = self.levels
+        if phase == "pos":
+            lo, hi = None, None             # fresh levels: the exposure may have changed
+        self.samples = []
+        self.watch = EdgeWatch(time.time(), max(0.4, 0.03 * self.p_disc), lo, hi)
+        self.watch.seen_disc = phase == "pos"
+        self.phase = phase
+        try:
+            self.mount().MoveAxis(0, c * self.sgn[d])
+        except Exception as ex:
+            self.err(str(ex))
+            self._abort()
+            return
+        self.p_t0 = time.time()
+        self.p_gap = 0.0
+        self.p_lastframe = self.p_t0
+        self._tick_in(100, "pass")
+
+    def _tick_in(self, ms, mode):
+        self.timer_mode = mode
+        self.timer.Interval = ms
+        self.timer.Start()
+
+    def _pass_tick(self):
+        if self.phase is None:
+            return
+        now = time.time()
+        data, self.samples = self.samples, []
+        w = self.watch
+        for t, b in data:
+            self.p_gap = max(self.p_gap, t - self.p_lastframe)
+            self.p_lastframe = t
+            w.add(t, b)
+        now_s = w.data[-1][0] if w.data else now
+        el = now - self.p_t0
+        # short pauses of the camera (slow disk/USB) are tolerated: the mount keeps scanning
+        if (not w.data and el > 15.0) or (w.data and now - now_s > 30.0):
+            self.err(T("no_live"))
+            self._abort()
+            return
+        if self.phase == "center":
+            # from half brightness (0.433 D from the center) to the center
+            done = w.t_in is not None and now - w.t_in >= 0.433 * self.p_disc
+        else:
+            done = w.t_out is not None and now - w.t_mid >= 0.067 * self.p_disc + self.p_marg
+        if done:
+            self._pass_done()
+        elif el > self.p_max:
+            self.err(T("no_edge") % el)
+            self._abort()
+        else:
+            self._tick_in(100, "pass")
+
+    def _pass_done(self):
+        phase, w, d = self.phase, self.watch, self.p_dir
+        self.phase = "wait"
+        self._halt_ra()
+        if phase != "center":
+            self.levels = (w.lo, w.hi)
+        real = None
+        if w.t_in is not None and w.t_mid is not None and w.t_mid - w.t_in > 0.5:
+            eph = solar_ephemeris(julian_day_utc())
+            real = 0.866 * eph["diam"] / (SIDEREAL * math.cos(eph["dec"]) * (w.t_mid - w.t_in))
+        if phase == "scan":
+            self._stop_recording()
+            if real:
+                self.log(T("real_live") % (real, self.p_real), Color.DarkGreen)
+                if abs(real / self.p_real - 1) > 0.12:
+                    self.log(T("learned") % (T(d), self.p_cmd, real))
+                self.measured[(d, self.p_cmd)] = real
+            if self.p_gap > 1.0:
+                self.warn(T("stall") % self.p_gap)
+        elif phase == "cal":
+            if not real:
+                self.err(T("cal_bad"))
+                self._abort()
+                return
+            self.cal_v[d] = real
+            self.log(T("cal_pass") % (T(d), self.p_cmd, real))
+            self.cal_cmd = self.p_cmd
+        self._tick_in(1000, "next")             # lets the mount settle
+
+    def _finish_cal(self):
+        gain, off, swap = solve_mount(self.cal_v["RA+"], self.cal_v["RA-"], self.cal_cmd)
+        if not 0.4 < gain < 2.0 or off > 2.0 or off < -2.0:
+            self.err(T("cal_bad"))
+            return
+        if swap:
+            self.sgn = {"RA+": -self.sgn["RA+"], "RA-": -self.sgn["RA-"]}
+        self.cal = (gain, off)
+        self.measured = {}
+        self._choose_speed()
+
+    def _stop_recording(self):
         cam = self.camera()
-        if not cam.Capturing:
+        if self.scan_dir is None or not cam.Capturing:
             self.scan_dir = None
-            return None
+            return
         cam.StopCapture()
         try:
             _sc().ShowNotification(None)
         except Exception:
             pass
-        wall = time.time() - (self.t_start or time.time())
         path = _sc().GetLastCaptureFilename()
-        self.log(T("rec_end") % (wall, os.path.basename(path)))
-        path = self._post_process(path, wall)
+        self.log(T("rec_end") % (time.time() - self.t_start, os.path.basename(path)))
+        self._post_process(path)
         self.scan_dir = None
-        return path
 
-    def _post_process(self, path, wall):
+    def _post_process(self, path):
         eph = solar_ephemeris(julian_day_utc())
         side = "?"
         try:
-            s = str(self.mount().SideOfPier)
+            p = str(self.mount().SideOfPier)
             side = {"pierEast": "E", "pierWest": "W", "WestSideLookingEast": "E",
-                    "EastSideLookingWest": "W"}.get(s, s[:4])
+                    "EastSideLookingWest": "W"}.get(p, p[:4])
         except Exception:
             pass
-        info = "%s %s v%s P%.1f B%.1f" % (self.scan_dir or "-", side, self.t_rate.Text.strip(),
-                                         eph["P"], eph["B0"])
+        info = "%s %s v%.2f P%.1f B%.1f" % (self.scan_dir or "-", side, self.p_real, eph["P"], eph["B0"])
         try:
             ser_write_text(path, self.t_obs.Text, self.t_ins.Text + " " + info, self.t_tel.Text)
         except Exception as ex:
@@ -957,104 +1243,53 @@ class ScanWindow(Form):
                 old_set = os.path.splitext(path)[0] + ".CameraSettings.txt"
                 if os.path.exists(old_set):
                     os.rename(old_set, os.path.splitext(new)[0] + ".CameraSettings.txt")
-                path = new
                 self.log(T("renamed") + os.path.basename(new))
             except Exception as ex:
                 self.warn(T("not_renamed") + str(ex))
-        # speed check
-        try:
-            curve, stamps = ser_brightness_curve(path)
-            tr = disc_transit(curve, stamps)
-            f_tel, f_col, f_cam = self.optics()
-            scale = image_scale(self.pixel_um(), f_tel, f_col, f_cam)
-            v_cmd = to_float(self.t_rate.Text, 0.0)
-            chk = check_speed(tr, wall, v_cmd, eph["diam"], eph["dec"], scale)
-            self.log(T("disc") % (tr["i_in"], tr["i_out"], tr["n"], chk["t_cross"]))
-            if not tr["complete"]:
-                self.warn(T("incomplete"))
-            if "v_real" in chk:
-                msg = T("real_speed") % (chk["v_real"], v_cmd, chk["px_per_frame"])
-                k = chk.get("factor")
-                if k is not None and abs(k - 1) <= 0.1:
-                    self.log(msg + "  → OK", Color.DarkGreen)
-                elif k is not None:
-                    self.warn(msg + T("factor") % (k, T("squashed") if k > 1 else T("stretched")))
-                    if abs((chk["v_real"] - v_cmd) - 1) < 0.25 or abs((v_cmd - chk["v_real"]) - 1) < 0.25:
-                        self.warn(T("toggle_1x"))
-                else:
-                    self.log(msg)
-        except Exception as ex:
-            self.warn(T("no_check") + str(ex))
-        return path
 
-    # ---------------- automatic sequence ----------------
-    def on_sequence(self, sender, args):
-        if self.plan is None:
-            self.warn(T("plan_first"))
-            return
-        if self.camera().Capturing:
+    # ---------------- buttons ----------------
+    def _ready(self):
+        if self.phase is not None or self.timer_mode is not None or self.camera().Capturing:
             self.warn(T("rec_running"))
-            return
-        self.seq_total = int(self.n_seq.Value)
-        self.seq_done = 0
-        self.seq_mode = int(self.cmb_mode.SelectedIndex)
-        first = seq_direction(self.seq_mode, 0)
-        self.log(T("seq_start") % (self.seq_total, T("mode%d" % self.seq_mode)), Color.Blue)
-        self.log(T("seq_hint") % T(first), Color.Blue)
-        if self.seq_mode != 0:
-            self.log(T("seq_return") % to_float(self.t_ret.Text, CFG["return_rate"]))
-        self._seq_next()
+            return False
+        if self.cal is None or self.plan is None:
+            self.warn(T("plan_first"))
+            return False
+        return True
 
-    def _seq_duration(self):
-        marg = to_float(self.t_marg.Text, 100 * CFG["margin"]) / 100.0
-        v = to_float(self.t_rate.Text, self.plan["rate"])
-        eph = solar_ephemeris(julian_day_utc())
-        t_disc = eph["diam"] / (SIDEREAL * v * math.cos(eph["dec"]))
-        return t_disc * (1 + 2 * marg)
+    def _scan_queue(self, dirs):
+        opp = {"RA+": "RA-", "RA-": "RA+"}
+        q = []
+        lo, hi = self.levels
+        outside = (self.last is not None and lo is not None and time.time() - self.last[0] < 3.0
+                   and self.last[1] < lo + 0.2 * (hi - lo))
+        if not outside:
+            q.append(("pos", opp[dirs[0]]))
+        for k, d in enumerate(dirs):
+            if k > 0 and dirs[k - 1] == d:
+                q.append(("back", opp[d]))
+            q.append(("scan", d))
+        q.append(("center", opp[dirs[-1]]))
+        return q
 
-    def _seq_next(self):
-        if self.seq_done >= self.seq_total:
-            self._seq_finished()
-            return
-        d = seq_direction(self.seq_mode, self.seq_done)
-        if not self.start_scan(d):
-            self.seq_total = 0
-            return
-        dur = self._seq_duration()
-        self.seq_last_dur = dur
-        self.log(T("seq_item") % (self.seq_done + 1, self.seq_total, T(d), dur))
-        self.timer_mode = "seq"
-        self.timer.Interval = max(1000, int(1000 * dur))
-        self.timer.Start()
+    def on_single(self, direction):
+        if self._ready():
+            self._run(self._scan_queue([direction]))
 
-    def _start_return(self):
-        """Single-direction mode: go back to the start side without recording."""
-        v_scan = to_float(self.t_rate.Text, self.plan["rate"])
-        v_ret = to_float(self.t_ret.Text, CFG["return_rate"])
-        if v_ret <= 0:
-            v_ret = v_scan
-        d_scan = seq_direction(self.seq_mode, self.seq_done - 1)
-        d_back = "RA-" if d_scan == "RA+" else "RA+"
-        t_back = return_time(self.seq_last_dur, v_scan, v_ret)
-        cmd = self._rate_cmd(d_back, v_ret)
-        m = self.mount()
-        if m is None or cmd is None:
-            self.err(T("no_return"))
-            self.seq_total = 0
-            return
-        try:
-            self.saved_tracking = m.Tracking
-        except Exception:
-            self.saved_tracking = None
-        m.MoveAxis(0, cmd)
-        self.log(T("returning") % (T(d_back), v_ret, t_back))
-        self.timer_mode = "return"
-        self.timer.Interval = max(200, int(1000 * t_back))
-        self.timer.Start()
+    def on_sequence(self, sender, args):
+        if self._ready():
+            mode = int(self.cmb_mode.SelectedIndex)
+            n = int(self.n_seq.Value)
+            self.log(T("seq_start") % (n, T("mode%d" % mode)), Color.Blue)
+            self._run(self._scan_queue([seq_direction(mode, k) for k in range(n)]))
 
-    def _seq_finished(self):
-        self.seq_total = 0
-        self.log(T("seq_done"), Color.DarkGreen)
+    def on_stop(self, sender, args):
+        if self.phase is not None:
+            self.warn(T("seq_stopped"))
+        if self.timer_mode == "plan":
+            self._tick_in(1, "plan")
+            return
+        self._abort()
 
     def _on_tick(self, sender, args):
         self.timer.Stop()
@@ -1062,28 +1297,10 @@ class ScanWindow(Form):
         self.timer_mode = None
         if mode == "plan":
             self._finish_plan()
-        elif mode == "seq":
-            self._end_scan()
-            self.seq_done += 1
-            if self.seq_total <= 0:
-                return
-            if self.seq_done >= self.seq_total:
-                self._seq_finished()
-            elif self.seq_mode != 0:
-                self._start_return()
-            else:
-                self.timer_mode = "pause"
-                self.timer.Interval = 1500
-                self.timer.Start()
-        elif mode == "return":
-            self._halt_mount()
-            if self.seq_total > 0:
-                self.timer_mode = "pause"
-                self.timer.Interval = 1500
-                self.timer.Start()
-        elif mode == "pause":
-            if self.seq_total > 0:
-                self._seq_next()
+        elif mode == "pass":
+            self._pass_tick()
+        elif mode == "next":
+            self._next_pass()
 
     # ---------------- shutdown ----------------
     def on_exit(self, sender, args):
@@ -1091,9 +1308,8 @@ class ScanWindow(Form):
 
     def _on_close(self, sender, args):
         try:
-            self.timer.Stop()
-            self.seq_total = 0
-            self._end_scan()
+            self._abort()
+            self._watch_off()
         except Exception:
             pass
 

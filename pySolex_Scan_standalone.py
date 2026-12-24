@@ -27,7 +27,7 @@ import math
 import struct
 import datetime
 
-VERSION = "1.2.1"
+VERSION = "1.4.1"
 AUTHOR = "L. H. C. Andrade & S. M. Lima"
 
 # ---------------------------------------------------------------------------
@@ -65,8 +65,6 @@ STR = {
                      "fr": "AD+ = dans le sens du Soleil", "it": "AR+ = nel senso del moto del Sole"},
     "g_scan":       {"en": "Scan", "pt": "Varredura", "fr": "Balayage", "it": "Scansione"},
     "plan":         {"en": "1) Plan", "pt": "1) Planejar", "fr": "1) Planifier", "it": "1) Pianificare"},
-    "track":        {"en": "+1× (compensate tracking)", "pt": "+1× (compensar acompanhamento)",
-                     "fr": "+1× (compenser le suivi)", "it": "+1× (compensare inseguimento)"},
     "scan_with":    {"en": "2) Scan RA+\n(with motion)", "pt": "2) Varrer AR+\n(a favor)",
                      "fr": "2) Balayer AD+\n(avec le mvt)", "it": "2) Scansione AR+\n(a favore)"},
     "scan_against": {"en": "2) Scan RA−\n(against)", "pt": "2) Varrer AR−\n(contra)",
@@ -89,6 +87,18 @@ STR = {
     "rates":        {"en": "Fixed mount speeds (×):", "pt": "Velocidades fixas (×):",
                      "fr": "Vitesses fixes (×) :", "it": "Velocità fisse (×):"},
     "ret":          {"en": "Return ×", "pt": "Retorno ×", "fr": "Retour ×", "it": "Ritorno ×"},
+    "learned":      {"en": "Real speed noted: %s command %g× = %.2f×. Next scans will use it.",
+                     "pt": "Velocidade real anotada: %s comando %g× = %.2f×. As próximas varreduras vão usá-la.",
+                     "fr": "Vitesse réelle notée : %s commande %g× = %.2f×. Utilisée pour les prochains balayages.",
+                     "it": "Velocità reale annotata: %s comando %g× = %.2f×. Usata per le prossime scansioni."},
+    "not_measured": {"en": "Real mount speed not measured yet: this scan is longer than needed, so that the whole disc is recorded.",
+                     "pt": "Velocidade real da montagem ainda não medida: esta varredura é mais longa, para gravar o disco inteiro.",
+                     "fr": "Vitesse réelle pas encore mesurée : balayage plus long, pour enregistrer tout le disque.",
+                     "it": "Velocità reale non ancora misurata: scansione più lunga, per registrare tutto il disco."},
+    "measure_first": {"en": "First do ONE scan with the capture folder set, so that the real mount speed can be measured.",
+                     "pt": "Faça antes UMA varredura, com a pasta de captura indicada, para medir a velocidade real da montagem.",
+                     "fr": "Faites d'abord UN balayage avec le dossier de capture indiqué, pour mesurer la vitesse réelle.",
+                     "it": "Fai prima UNA scansione con la cartella di cattura indicata, per misurare la velocità reale."},
     "margin":       {"en": "Margin outside disc (%)", "pt": "Margem fora do disco (%)",
                      "fr": "Marge hors disque (%)", "it": "Margine fuori disco (%)"},
     "rename":       {"en": "Rename SER with UTC date/time", "pt": "Renomear SER com data/hora UTC",
@@ -130,8 +140,8 @@ STR = {
                      "pt": "Taxa real: %.1f q/s | escala %.3f\"/px | Sol %.0f\" (%.0f px), dec %.1f°",
                      "fr": "Cadence réelle : %.1f i/s | échelle %.3f\"/px | Soleil %.0f\" (%.0f px), déc %.1f°",
                      "it": "Frame rate reale: %.1f fps | scala %.3f\"/px | Sole %.0f\" (%.0f px), dec %.1f°"},
-    "v_ideal":      {"en": "Ideal speed (1 px/frame): %.2f×", "pt": "Velocidade ideal (1 px/quadro): %.2f×",
-                     "fr": "Vitesse idéale (1 px/image) : %.2f×", "it": "Velocità ideale (1 px/frame): %.2f×"},
+    "v_ideal":      {"en": "Ideal speed: %.2f×", "pt": "Velocidade ideal: %.2f×",
+                     "fr": "Vitesse idéale : %.2f×", "it": "Velocità ideale: %.2f×"},
     "no_fit":       {"en": "No fixed speed fits. Reduce the ROI height or the exposure to increase the frame rate and plan again.",
                      "pt": "Nenhuma velocidade fixa cabe. Diminua a altura da ROI ou a exposição para aumentar a taxa de quadros e planeje de novo.",
                      "fr": "Aucune vitesse fixe ne convient. Réduisez la hauteur de la ROI ou l'exposition pour augmenter la cadence, puis replanifiez.",
@@ -181,8 +191,6 @@ STR = {
                      "fr": "  → facteur %.2f : disque %s", "it": "  → fattore %.2f: disco risulterà %s"},
     "squashed":     {"en": "squashed", "pt": "achatado", "fr": "aplati", "it": "schiacciato"},
     "stretched":    {"en": "stretched", "pt": "esticado", "fr": "étiré", "it": "allungato"},
-    "toggle_1x":    {"en": "Difference ≈ 1×: toggle the '+1×' box.", "pt": "Diferença ≈ 1×: inverta a caixa '+1×'.",
-                     "fr": "Différence ≈ 1× : inversez la case '+1×'.", "it": "Differenza ≈ 1×: inverti la casella '+1×'."},
     "no_check":     {"en": "Speed check not performed: ", "pt": "Conferência não realizada: ",
                      "fr": "Vérification non effectuée : ", "it": "Verifica non eseguita: "},
     "plan_first":   {"en": "Plan first (button 1).", "pt": "Faça primeiro o planejamento (botão 1).",
@@ -293,18 +301,66 @@ def image_scale(pix_um, f_tel, f_col, f_cam):
     return 206265.0 * pix_um * 1e-3 / (f_tel * f_cam / f_col)
 
 
-def plan_scan(fps, scale, dec, diam, rates):
-    """Ideal speed (1 px/frame) and the highest fixed speed that does not exceed it."""
-    cosd = math.cos(dec)
-    v_ideal = scale * fps / (SIDEREAL * cosd)
-    ok = [v for v in rates if v <= v_ideal * 1.0001]
+def scan_step(scale, slit_um, f_tel):
+    """Largest useful scan step (arcsec): half the slit width on the sky, but at least 1 px."""
+    return max(scale, 0.5 * 206265.0 * slit_um * 1e-3 / f_tel)
+
+
+class MountSpeeds(object):
+    """Real speeds over the Sun, learned from the recorded movies. Many drivers stop the tracking
+    during MoveAxis, so that the real speed is command -1x (RA+) or +1x (RA-); others do not,
+    and some round the command. Nothing is assumed: until measured, real() returns None."""
+
+    def __init__(self, table=None):
+        self.table = dict(table or {})         # {"RA+|2": 1.0}
+
+    @staticmethod
+    def key(direction, v):
+        return "%s|%g" % (direction, v)
+
+    def learn(self, direction, v, real):
+        self.table[self.key(direction, v)] = round(real, 3)
+
+    def offset(self):
+        d = []
+        for k, real in self.table.items():
+            direction, v = k.split("|")
+            d.append(float(v) - real if direction == "RA+" else real - float(v))
+        if not d:
+            return None
+        d.sort()
+        off = d[len(d) // 2]
+        for k in (-1.0, 0.0, 1.0):
+            if abs(off - k) < 0.35:
+                return k
+        return off
+
+    def real(self, direction, v):
+        if self.key(direction, v) in self.table:
+            return self.table[self.key(direction, v)]
+        off = self.offset()
+        if off is None:
+            return None
+        return v - off if direction == "RA+" else v + off
+
+
+def plan_scan(step, fps, dec, diam, rates, speeds):
+    """Highest fixed command whose real speeds do not exceed the ideal one (+10 %) in either
+    direction; if there is none, the slowest one that really moves in both directions."""
+    sky = SIDEREAL * math.cos(dec)
+    v_ideal = step * fps / sky
+    if speeds.offset() is None:                # not measured: 2x or more always moves
+        ok = [v for v in rates if v >= 2]
+        good = [v for v in ok if v <= 1.1 * v_ideal]
+        fast = lambda v: v
+    else:
+        ok = [v for v in rates if min(speeds.real("RA+", v), speeds.real("RA-", v)) >= 0.3]
+        fast = lambda v: max(speeds.real("RA+", v), speeds.real("RA-", v))
+        good = [v for v in ok if fast(v) <= 1.1 * v_ideal]
     if not ok:
         return dict(v_ideal=v_ideal, rate=None)
-    v = max(ok)
-    return dict(v_ideal=v_ideal, rate=v,
-                fps_target=v * SIDEREAL * cosd / scale,
-                t_disc=diam / (SIDEREAL * v * cosd),
-                n_px=diam / scale)
+    v = max(good) if good else min(ok)
+    return dict(v_ideal=v_ideal, rate=v, fps_target=fast(v) * sky / step, t_disc=diam / (sky * fast(v)))
 
 
 def parse_rates(text):
@@ -329,13 +385,6 @@ def seq_direction(mode, k):
     if mode == 2:
         return "RA-"
     return "RA+" if k % 2 == 0 else "RA-"
-
-
-def return_time(scan_seconds, v_scan, v_return):
-    """Time needed to go back over the same sky distance at the return speed."""
-    if v_return <= 0:
-        return 0.0
-    return scan_seconds * v_scan / float(v_return)
 
 
 # ---------------------------------------------------------------------------
@@ -407,7 +456,8 @@ def ser_brightness_curve(path, n_rows=5, step=8):
 
 
 def disc_transit(curve, stamps=None, smooth=3):
-    """Finds the frames where the disc enters and leaves the slit (half height between sky and disc)."""
+    """Finds the frames where the disc enters and leaves the slit (20 % of the height between sky
+    and disc: at half height the chord is still long and the disc would look 11-15 % smaller)."""
     n = len(curve)
     sm = []
     for i in range(n):
@@ -418,8 +468,8 @@ def disc_transit(curve, stamps=None, smooth=3):
     disc = s[int(0.95 * (n - 1))]
     if disc < 1.5 * sky or disc <= 0:
         raise ValueError("low disc/sky contrast")
-    half = 0.5 * (sky + disc)
-    inside = [i for i in range(n) if sm[i] > half]
+    level = sky + 0.2 * (disc - sky)
+    inside = [i for i in range(n) if sm[i] > level]
     i_in, i_out = inside[0], inside[-1]
     dt = None
     if stamps:
@@ -436,8 +486,9 @@ def check_speed(transit, wall_seconds, v_cmd, diam, dec, scale):
         t = transit["frames"] * wall_seconds / float(max(1, transit["n"]))
     out = dict(t_cross=t)
     if t > 0:
+        t = t / 0.98            # chord at 20 % of the brightness -> full diameter
         out["v_real"] = diam / (SIDEREAL * cosd * t)
-        out["px_per_frame"] = (diam / scale) / float(max(1, transit["frames"]))
+        out["px_per_frame"] = 0.98 * (diam / scale) / float(max(1, transit["frames"]))
         if v_cmd > 0:
             out["t_expected"] = diam / (SIDEREAL * cosd * v_cmd)
             out["factor"] = out["v_real"] / v_cmd
@@ -644,6 +695,7 @@ class StandaloneApp(object):
         self.job = None
         self.widgets = []          # (widget, key) for translation
         self.st = self._load()
+        self.speeds = MountSpeeds(self.st.get("speeds"))
         _LANG[0] = self.st.get("lang", _LANG[0])
         self._build()
         self._apply_texts()
@@ -656,7 +708,7 @@ class StandaloneApp(object):
                  f_col=str(CFG["f_col"]), f_cam=str(CFG["f_cam"]), rates=CFG["rates"],
                  center=str(CFG["center_rate"]), ret=str(CFG["return_rate"]), margin="15",
                  observer=CFG["observer"], instrument=CFG["instrument"], telescope=CFG["telescope"],
-                 folder="", preroll="3", pause="5", track=False, invert=False, autostop=True, autocheck=True)
+                 folder="", preroll="3", pause="5", invert=False, autostop=True, autocheck=True)
         try:
             with open(_settings_file(), "r", encoding="utf-8") as f:
                 d.update(json.load(f))
@@ -668,6 +720,7 @@ class StandaloneApp(object):
         d = dict(lang=_LANG[0], prog_id=self.st.get("prog_id", ""))
         for k, var in self.vars.items():
             d[k] = var.get()
+        d["speeds"] = self.speeds.table
         try:
             with open(_settings_file(), "w", encoding="utf-8") as f:
                 json.dump(d, f, indent=1, ensure_ascii=False)
@@ -705,7 +758,7 @@ class StandaloneApp(object):
         for k in ("fps", "pixel", "binning", "f_tel", "f_col", "f_cam", "rates", "center", "ret", "margin",
                   "observer", "instrument", "telescope", "folder", "preroll", "pause"):
             self.vars[k] = tk.StringVar(value=str(st.get(k, "")))
-        for k in ("track", "invert", "autostop", "autocheck"):
+        for k in ("invert", "autostop", "autocheck"):
             self.vars[k] = tk.BooleanVar(value=bool(st.get(k)))
         self.v_rate = tk.StringVar(value="1")
         self.v_nseq = tk.StringVar(value="10")
@@ -752,7 +805,6 @@ class StandaloneApp(object):
         self._btn(fs, "plan_sa", self.on_plan, 0, 0)
         self._lab(fs, "speed", 0, 1)
         self._ent(fs, self.v_rate, 0, 2, 5)
-        self._t(ttk.Checkbutton(fs, variable=self.vars["track"]), "track").grid(row=1, column=0, columnspan=2, sticky="w")
         self._t(ttk.Checkbutton(fs, variable=self.vars["invert"]), "invert").grid(row=1, column=2, columnspan=2, sticky="w")
         self._t(ttk.Checkbutton(fs, variable=self.vars["autostop"]), "autostop").grid(row=2, column=0, columnspan=4, sticky="w")
         self._btn(fs, "scan_with", lambda: self.start_scan("RA+"), 3, 0, columnspan=2)
@@ -885,10 +937,7 @@ class StandaloneApp(object):
 
     def _ra_deg_s(self, direction, v):
         """Signed ASCOM rate (deg/s) for a sky speed v (× sidereal) in the given direction."""
-        if direction == "RA+":
-            x = -(v - 1) if (self.vars["track"].get() and abs(v - 1) > 1e-9) else -v
-        else:
-            x = (v + 1) if self.vars["track"].get() else v
+        x = -v if direction == "RA+" else v
         if self.vars["invert"].get():
             x = -x
         return x * SIDEREAL_DEG_S
@@ -934,7 +983,10 @@ class StandaloneApp(object):
             return
         eph = solar_ephemeris(julian_day_utc())
         scale = self._scale()
-        p = plan_scan(fps, scale, eph["dec"], eph["diam"], rates)
+        m = re.search(r"slit\s*(\d+(?:[.,]\d+)?)", self.vars["instrument"].get(), re.I)
+        slit = to_float(m.group(1), 7.0) if m else 7.0
+        step = scan_step(scale, slit, to_float(self.vars["f_tel"].get(), CFG["f_tel"]))
+        p = plan_scan(step, fps, eph["dec"], eph["diam"], rates, self.speeds)
         self.log(T("plan_info") % (fps, scale, eph["diam"], eph["diam"] / scale, math.degrees(eph["dec"])))
         self.log(T("v_ideal") % p["v_ideal"])
         if p["rate"] is None:
@@ -945,14 +997,22 @@ class StandaloneApp(object):
         self.v_rate.set("%g" % p["rate"])
         self.log(T("selected") % (p["rate"], p["t_disc"], p["fps_target"]), "green")
         self.log(T("set_fps") % p["fps_target"], "big")
-        self.log(T("dur_info") % self._duration())
+        if self.speeds.offset() is None:
+            self.warn(T("not_measured"))
         self._save()
 
-    def _duration(self):
+    def _real(self, direction, v):
+        """Expected real speed; when not measured yet, the slowest possibility."""
+        r = self.speeds.real(direction, v)
+        if r is None:
+            r = v - 1.0
+        return max(0.3, r)
+
+    def _duration(self, direction):
         marg = to_float(self.vars["margin"].get(), 15) / 100.0
         v = to_float(self.v_rate.get(), 1)
         eph = solar_ephemeris(julian_day_utc())
-        return eph["diam"] / (SIDEREAL * v * math.cos(eph["dec"])) * (1 + 2 * marg)
+        return eph["diam"] / (SIDEREAL * self._real(direction, v) * math.cos(eph["dec"])) * (1 + 2 * marg)
 
     # ---------------- scanning ----------------
     def _after(self, seconds, fn):
@@ -991,7 +1051,8 @@ class StandaloneApp(object):
         self.t_start = time.time()
         self.log(T("scan_started") % (T(direction), T("with") if direction == "RA+" else T("against"),
                                       to_float(self.v_rate.get(), 0)), "blue")
-        dur = self._duration()
+        dur = self._duration(direction)
+        self.log(T("dur_info") % dur)
         self.seq_last_dur = dur
         if from_sequence:
             self.log(T("seq_item") % (self.seq_done + 1, self.seq_total, T(direction), dur))
@@ -1052,9 +1113,10 @@ class StandaloneApp(object):
         try:
             curve, stamps = ser_brightness_curve(path)
             tr = disc_transit(curve, stamps)
-            if wall is None:
+            if wall is None or tr["t_cross"] is None:      # no timestamps: use the frame rate
                 wall = tr["n"] / max(1.0, to_float(self.vars["fps"].get(), 30))
-            v_cmd = to_float(self.v_rate.get(), 0)
+            v = to_float(self.v_rate.get(), 0)
+            v_cmd = self._real(direction, v) if direction and self.speeds.offset() is not None else v
             chk = check_speed(tr, wall, v_cmd, eph["diam"], eph["dec"], self._scale())
             self.log(T("disc") % (tr["i_in"], tr["i_out"], tr["n"], chk["t_cross"]))
             if not tr["complete"]:
@@ -1066,10 +1128,12 @@ class StandaloneApp(object):
                     self.log(msg + "  → OK", "green")
                 elif k is not None:
                     self.warn(msg + T("factor") % (k, T("squashed") if k > 1 else T("stretched")))
-                    if abs(abs(chk["v_real"] - v_cmd) - 1) < 0.25:
-                        self.warn(T("toggle_1x"))
                 else:
                     self.log(msg)
+                if direction and tr["complete"] and v > 0:
+                    self.speeds.learn(direction, v, chk["v_real"])
+                    self.log(T("learned") % (T(direction), v, chk["v_real"]), "green")
+                    self._save()
         except Exception as ex:
             self.warn(T("no_check") + str(ex))
 
@@ -1080,6 +1144,9 @@ class StandaloneApp(object):
             return
         if not self.mount:
             self.err(T("mount_nc"))
+            return
+        if self.speeds.offset() is None:
+            self.warn(T("measure_first"))
             return
         self.seq_total = max(2, int(to_float(self.v_nseq.get(), 2)))
         self.seq_done = 0
@@ -1114,7 +1181,8 @@ class StandaloneApp(object):
             v_scan = to_float(self.v_rate.get(), 1)
             v_ret = to_float(self.vars["ret"].get(), CFG["return_rate"]) or v_scan
             back = "RA-" if seq_direction(self.seq_mode, self.seq_done - 1) == "RA+" else "RA+"
-            t_back = return_time(self.seq_last_dur, v_scan, v_ret)
+            d0 = seq_direction(self.seq_mode, self.seq_done - 1)
+            t_back = self.seq_last_dur * self._real(d0, v_scan) / self._real(back, v_ret)
             try:
                 self._move_ra(back, v_ret)
             except Exception as ex:
