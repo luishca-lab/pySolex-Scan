@@ -21,6 +21,9 @@ Features
     mount first leaves the disc without recording; then it records the whole disc and stops when
     the live brightness shows that the Sun has left the slit.
   * Sequence: N scans, alternating or always in the same direction.
+  * Optional: center the Sun in the frame with Dec before Plan / Scan / Start. The two ends of the
+    solar band are found in the live image and Dec is moved until the band is centered. The
+    direction of the Dec axis is learned (if the band goes the wrong way, it is reversed).
   * Stop: stops mount and recording.
   * N/S/E/W arrows to center the Sun (configurable centering speed).
   * Interface in English, Português, Français or Italiano (selector at the bottom;
@@ -28,7 +31,7 @@ Features
 
 Run one script at a time: align with pySolex-Foccus, close it, then open this one.
 """
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 AUTHOR = "L. H. C. Andrade & S. M. Lima"
 
 import os
@@ -46,7 +49,7 @@ from System.Windows.Forms import (Form, Button, Label, TextBox, CheckBox, RichTe
                                   NumericUpDown, Timer, GroupBox, FormStartPosition,
                                   RichTextBoxScrollBars, FormBorderStyle, ComboBox,
                                   ComboBoxStyle)
-from System.Drawing import Point, Size, Color, Font, FontStyle, SystemColors, Bitmap, Icon
+from System.Drawing import Rectangle, Point, Size, Color, Font, FontStyle, SystemColors, Bitmap, Icon
 
 # ---------------------------------------------------------------------------
 #  Default configuration (also editable in the window)
@@ -65,6 +68,7 @@ CFG = dict(
     start_margin=0.02,      # automatic edges: sky left before the disc (fraction of diameter)
     start_rate=4.0,         # automatic edges: maximum speed used to leave the disc
     margin=0.08,            # fraction of the diameter before and after the disc
+    dec_tol=0.015,          # Dec centering: tolerance (fraction of the frame width)
     test_s=3.0,             # duration of the frame-rate test
 )
 
@@ -114,6 +118,26 @@ STR = {
                      "it": "La camera non ha fornito frame per %.1f s: scansione con un vuoto (disco o USB lento)."},
     "learned":      {"en": "Speed noted: %s command %g× = real %.2f×.", "pt": "Velocidade anotada: %s comando %g× = real %.2f×.",
                      "fr": "Vitesse notée : %s commande %g× = réelle %.2f×.", "it": "Velocità annotata: %s comando %g× = reale %.2f×."},
+    "chk_dec":      {"en": "Center in the frame (Dec) at start", "pt": "Centrar na imagem (Dec) no início",
+                     "fr": "Centrer dans l'image (Dec) au début", "it": "Centra nell'immagine (Dec) all'inizio"},
+    "dec_start":    {"en": "Centering the Sun in the frame with Dec...", "pt": "Centrando o Sol na imagem pelo Dec...",
+                     "fr": "Centrage du Soleil dans l'image en Dec...", "it": "Centro il Sole nell'immagine con la Dec..."},
+    "dec_off":      {"en": "Band %+.0f px from the center (%+.0f\")", "pt": "Faixa a %+.0f px do centro (%+.0f\")",
+                     "fr": "Bande à %+.0f px du centre (%+.0f\")", "it": "Banda a %+.0f px dal centro (%+.0f\")"},
+    "dec_ok":       {"en": "Sun centered in the frame (%+.0f px).", "pt": "Sol centrado na imagem (%+.0f px).",
+                     "fr": "Soleil centré dans l'image (%+.0f px).", "it": "Sole centrato nell'immagine (%+.0f px)."},
+    "dec_rev":      {"en": "The band went the wrong way: reversing Dec.", "pt": "A faixa foi para o lado errado: invertendo o Dec.",
+                     "fr": "La bande est partie du mauvais côté : Dec inversée.", "it": "La banda è andata dal lato sbagliato: inverto la Dec."},
+    "dec_skip":     {"en": "Sun outside the slit: Dec centering skipped.", "pt": "Sol fora da fenda: não centrei pelo Dec.",
+                     "fr": "Soleil hors de la fente : centrage Dec ignoré.", "it": "Sole fuori dalla fenditura: centratura Dec saltata."},
+    "dec_none":     {"en": "Ends of the solar band not found in the image: stopped. Put the Sun on the slit, or uncheck the Dec centering.",
+                     "pt": "Não achei as pontas da faixa do Sol na imagem: parei. Coloque o Sol na fenda ou desmarque a centragem pelo Dec.",
+                     "fr": "Extrémités de la bande introuvables : arrêt. Placez le Soleil sur la fente ou décochez le centrage Dec.",
+                     "it": "Estremità della banda non trovate: fermato. Metti il Sole sulla fenditura o disattiva la centratura Dec."},
+    "dec_fail":     {"en": "Dec did not center the band: stopped. Center it with the arrows, or uncheck the option.",
+                     "pt": "O Dec não conseguiu centrar a faixa: parei. Centre pelas setas ou desmarque a opção.",
+                     "fr": "La Dec n'a pas centré la bande : arrêt. Centrez avec les flèches ou décochez l'option.",
+                     "it": "La Dec non ha centrato la banda: fermato. Centra con le frecce o disattiva l'opzione."},
     "no_edge":      {"en": "Edge of the Sun not found in %.0f s: stopped. Center the Sun and try again.",
                      "pt": "Borda do Sol não encontrada em %.0f s: parei. Centre o Sol e tente de novo.",
                      "fr": "Bord du Soleil introuvable en %.0f s : arrêt. Centrez le Soleil et réessayez.",
@@ -383,6 +407,39 @@ def choose_rate(rates, target, gain, offset, direction, measured=None):
     return c, r
 
 
+def band_offset(prof, width, disc_px):
+    """Offset (px, + = right) between the center of the solar band and the center of the frame.
+    prof = mean brightness of equal vertical strips. If one end of the band is outside the
+    frame, the other end and the solar diameter are used. None = no end found."""
+    n = len(prof)
+    if n < 8:
+        return None
+    srt = sorted(prof)
+    lo, hi = srt[0], srt[int(0.9 * (n - 1))]
+    if hi <= 0 or hi < 1.3 * lo:
+        return None
+    lev = lo + 0.4 * (hi - lo)
+    inside = [i for i in range(n) if prof[i] > lev]
+    a, b = inside[0], inside[-1]
+    if b - a < 2:
+        return None
+    w = width / float(n)
+    left = right = None
+    if a > 0:           # linear interpolation between the centers of the strips
+        left = (a - 0.5 + (lev - prof[a - 1]) / float(prof[a] - prof[a - 1])) * w
+    if b < n - 1:
+        right = (b + 0.5 + (prof[b] - lev) / float(prof[b] - prof[b + 1])) * w
+    if left is None and right is None:
+        return None
+    if left is None:
+        c = min(right - 0.5 * disc_px, 0.5 * right)
+    elif right is None:
+        c = max(left + 0.5 * disc_px, 0.5 * (left + width))
+    else:
+        c = 0.5 * (left + right)
+    return c - 0.5 * width
+
+
 class EdgeWatch(object):
     """Follows the live mean brightness and tells when the disc has left the slit.
     levels are (time, brightness); lo/hi may come from a previous pass."""
@@ -580,7 +637,7 @@ class ScanWindow(Form):
             pass
         self.FormBorderStyle = FormBorderStyle.FixedDialog
         self.MaximizeBox = False
-        self.ClientSize = Size(880, 500)
+        self.ClientSize = Size(880, 526)
         self.StartPosition = FormStartPosition.CenterScreen
         self.TopMost = True
 
@@ -602,6 +659,10 @@ class ScanWindow(Form):
         self.last = None          # last (time, brightness)
         self.t_sample = 0.0
         self.levels = (None, None)
+        self.want_prof = False    # Dec centering: the camera thread also measures the profile
+        self.prof = None          # (time, strips, frame width)
+        self.prof_err = None
+        self.dec_sgn = 1.0        # learned: sign of MoveAxis(1) that moves the band to the left
         self._tx = []             # (control, key) pairs translated on language change
 
         self._build()
@@ -656,7 +717,7 @@ class ScanWindow(Form):
 
     def _build(self):
         # --- group: mount (centering) ---
-        g1 = self._group("g_center", 10, 8, 250, 200)
+        g1 = self._group("g_center", 10, 8, 250, 226)
         cx, cy, s = 95, 22, 46
         self._btn(g1, None, cx, cy, s, 38, lambda a, b: self.nudge(1, +1), True).Text = "DEC+"
         self._btn(g1, "RA+", cx - s - 6, cy + 44, s, 38, lambda a, b: self.nudge(0, -1), True)
@@ -669,7 +730,7 @@ class ScanWindow(Form):
         self._lbl(g1, "ra_note", 8, 168, 235)
 
         # --- group: scan ---
-        g2 = self._group("g_scan", 270, 8, 250, 200)
+        g2 = self._group("g_scan", 270, 8, 250, 226)
         self.btn_plan = self._btn(g2, "plan", 10, 20, 110, 32, self.on_plan, True)
         self._lbl(g2, "speed", 128, 26)
         self.t_rate = self._txt(g2, "1", 200, 23, 40)
@@ -689,9 +750,14 @@ class ScanWindow(Form):
         self.cmb_mode.Location = Point(10, 158)
         self.cmb_mode.Width = 230
         g2.Controls.Add(self.cmb_mode)
+        self.chk_dec = CheckBox()
+        self.chk_dec.Location = Point(10, 192)
+        self.chk_dec.AutoSize = True
+        g2.Controls.Add(self.chk_dec)
+        self._reg(self.chk_dec, "chk_dec")
 
         # --- group: equipment / optics ---
-        g3 = self._group("g_equip", 10, 215, 510, 230)
+        g3 = self._group("g_equip", 10, 241, 510, 230)
         y = 22
         self._lbl(g3, "observer", 10, y, 90)
         self.t_obs = self._txt(g3, CFG["observer"], 105, y, 390)
@@ -723,17 +789,17 @@ class ScanWindow(Form):
         self._reg(self.chk_rename, "rename")
 
         # --- language + close ---
-        self._lbl(self, "language", 10, 461)
+        self._lbl(self, "language", 10, 487)
         self.cmb_lang = ComboBox()
         self.cmb_lang.DropDownStyle = ComboBoxStyle.DropDownList
         for code, name in LANGS:
             self.cmb_lang.Items.Add(name)
         self.cmb_lang.SelectedIndex = [c for c, n in LANGS].index(_LANG[0])
-        self.cmb_lang.Location = Point(75, 460)
+        self.cmb_lang.Location = Point(75, 486)
         self.cmb_lang.Width = 120
         self.cmb_lang.SelectedIndexChanged += self.on_language
         self.Controls.Add(self.cmb_lang)
-        self._btn(self, "close", 420, 455, 100, 34, self.on_exit)
+        self._btn(self, "close", 420, 481, 100, 34, self.on_exit)
 
         # --- log ---
         lab = Label()
@@ -744,7 +810,7 @@ class ScanWindow(Form):
         self._reg(lab, "log")
         self.box = RichTextBox()
         self.box.Location = Point(530, 30)
-        self.box.Size = Size(340, 460)
+        self.box.Size = Size(340, 486)
         self.box.ReadOnly = True
         self.box.BackColor = Color.White
         self.box.ScrollBars = RichTextBoxScrollBars.Vertical
@@ -925,7 +991,7 @@ class ScanWindow(Form):
             self.log(T("cal_start"), Color.Blue)
             self.cal_v = {}
             self.levels = (None, None)
-            self._run([("pos", "RA-"), ("cal", "RA+"), ("cal", "RA-"), ("center", "RA+")])
+            self._run(([("dec", None)] if self.chk_dec.Checked else []) + [("pos", "RA-"), ("cal", "RA+"), ("cal", "RA-"), ("center", "RA+")])
         else:
             self._choose_speed()
 
@@ -1023,6 +1089,33 @@ class ScanWindow(Form):
                 self.samples.append(self.last)
         except Exception:
             pass
+        if self.want_prof:
+            try:
+                if self.prof is None or now - self.prof[0] > 0.25:
+                    self.prof = self._profile(args.Frame, now)
+            except Exception as ex:
+                self.prof_err = str(ex)
+
+    def _profile(self, frame, now, n=48):
+        """Mean brightness of n vertical strips of the frame."""
+        try:
+            w, h = int(frame.Info.Width), int(frame.Info.Height)
+        except Exception:
+            m = re.findall(r"\d+", str(self.camera().Controls.Resolution.Value))
+            w, h = int(m[0]), int(m[1])
+        sw = (w // n) // 8 * 8 or w // n
+        out = []
+        for i in range(n):
+            cut = frame.CutROI(Rectangle(i * sw, 0, sw, h))
+            try:
+                st = cut.GetStats()
+                try:
+                    out.append(float(st.Item1))
+                except Exception:
+                    out.append(float(st[0]))
+            finally:
+                cut.Release()
+        return (now, out, w, sw * n)
 
     def _watch_on(self):
         self._watch_off()
@@ -1059,11 +1152,120 @@ class ScanWindow(Form):
         self.scan_n = len([q for q in queue if q[0] == "scan"])
         self._next_pass()
 
+    # ---------------- Dec centering ----------------
+    def _halt_dec(self):
+        m = self.mount()
+        if m is None:
+            return
+        try:
+            m.MoveAxis(1, 0)
+        except Exception as ex:
+            self.err(str(ex))
+        try:
+            if self.saved_tracking and not m.Tracking:
+                m.Tracking = True
+        except Exception:
+            pass
+
+    def _dec_begin(self):
+        self.log(T("dec_start"), Color.Blue)
+        f_tel, f_col, f_cam = self.optics()
+        self.d_scale = image_scale(self.pixel_um(), f_tel, f_col, f_cam)
+        self.d_disc = solar_ephemeris(julian_day_utc())["diam"] / self.d_scale
+        self.d_moving = False
+        self.d_tries = 0
+        self.d_rev = 0
+        self.d_t0 = time.time()
+        self.d_seen = self.d_t0       # last time the band was measured
+        self.d_used = self.d_t0       # only profiles newer than this are used
+        self.prof = None
+        self.prof_err = None
+        self.want_prof = True
+        self.phase = "dec"
+        self._tick_in(150, "dec")
+
+    def _dec_end(self, key=None):
+        self.want_prof = False
+        if key is not None:
+            self.err(T(key) + (" [%s]" % self.prof_err if self.prof_err else ""))
+            self._abort()
+            return
+        self.phase = "wait"
+        self._tick_in(500, "next")
+
+    def _dec_tick(self):
+        if self.phase != "dec":
+            return
+        self.samples = []
+        now = time.time()
+        p = self.prof
+        off = None
+        if p is not None and p[0] > self.d_used:
+            self.d_used = p[0]
+            off = band_offset(p[1], p[3], self.d_disc)
+            if off is not None:
+                off += 0.5 * (p[3] - p[2])        # strips may not reach the right border
+        if off is None:
+            if now - self.d_seen > (2.5 if self.d_moving else 6.0):
+                if self.d_moving:
+                    self._halt_dec()
+                self._dec_end("dec_none")
+                return
+            self._tick_in(100, "dec")
+            return
+        self.d_seen = now
+        tol = CFG["dec_tol"] * p[2]
+        if not self.d_moving:
+            if abs(off) <= tol:
+                self.log(T("dec_ok") % off, Color.DarkGreen)
+                self._dec_end()
+                return
+            if self.d_tries >= 10:
+                self._dec_end("dec_fail")
+                return
+            self.d_tries += 1
+            asec = abs(off) * self.d_scale
+            v = 4.0 if asec > 300 else 2.0
+            self.log(T("dec_off") % (off, off * self.d_scale))
+            self.d_start = off
+            self.d_stop = max(0.5 * tol, 0.5 * v * SIDEREAL / self.d_scale)   # stopping takes time
+            self.d_moving = True
+            try:
+                self.mount().MoveAxis(1, v * self.dec_sgn * (1.0 if off > 0 else -1.0))
+            except Exception as ex:
+                self.err(str(ex))
+                self._abort()
+                return
+            self.d_t0 = time.time()
+            self.d_seen = self.d_t0
+            self._tick_in(100, "dec")
+            return
+        going = off if self.d_start > 0 else -off         # distance still to go
+        wrong = going > abs(self.d_start) + max(tol, 45.0 / self.d_scale)
+        if going <= self.d_stop or wrong:
+            self._halt_dec()
+            self.d_moving = False
+            if wrong:
+                self.d_rev += 1
+                if self.d_rev > 2:
+                    self._dec_end("dec_fail")
+                    return
+                self.dec_sgn = -self.dec_sgn
+                self.warn(T("dec_rev"))
+            self.d_used = time.time() + 1.0               # lets the mount settle
+            self.d_seen = self.d_used
+        elif now - self.d_t0 > 60.0:
+            self._halt_dec()
+            self._dec_end("dec_fail")
+            return
+        self._tick_in(100, "dec")
+
     def _abort(self):
         """Stops everything; the recording is closed first because stopping the mount is slow."""
         self.timer.Stop()
         self.timer_mode = None
         self.phase = None
+        self.want_prof = False
         self.queue = []
         self._stop_recording()
         self._halt_mount()
@@ -1076,6 +1278,9 @@ class ScanWindow(Form):
                 self._finish_cal()
             return
         phase, d = self.queue.pop(0)
+        if phase == "dec":
+            self._dec_begin()
+            return
         eph = solar_ephemeris(julian_day_utc())
         t1 = eph["diam"] / (SIDEREAL * math.cos(eph["dec"]))      # s for one diameter at real 1x
         if phase == "scan":
@@ -1264,7 +1469,11 @@ class ScanWindow(Form):
         outside = (self.last is not None and lo is not None and time.time() - self.last[0] < 3.0
                    and self.last[1] < lo + 0.2 * (hi - lo))
         if not outside:
+            if self.chk_dec.Checked:
+                q.append(("dec", None))
             q.append(("pos", opp[dirs[0]]))
+        elif self.chk_dec.Checked:
+            self.warn(T("dec_skip"))
         for k, d in enumerate(dirs):
             if k > 0 and dirs[k - 1] == d:
                 q.append(("back", opp[d]))
@@ -1299,6 +1508,8 @@ class ScanWindow(Form):
             self._finish_plan()
         elif mode == "pass":
             self._pass_tick()
+        elif mode == "dec":
+            self._dec_tick()
         elif mode == "next":
             self._next_pass()
 

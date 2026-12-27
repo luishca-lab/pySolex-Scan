@@ -1,120 +1,149 @@
 # pySolex-Scan
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25459980.svg)](https://doi.org/10.5281/zenodo.25459980)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25459979.svg)](https://doi.org/10.5281/zenodo.25459979)
+
+**English** · [Português](README.pt-BR.md)
 
 <img src="pySolex_Scan.png" width="128" alt="pySolex-Scan icon">
 
-Varredura automática do espectroheliógrafo **Sol'Ex** em forma de script para o **SharpCap** (IronPython),
-pensada para montagens com **velocidades fixas**, como o **OnStep**.
+Automatic scanning for the **Sol'Ex** spectroheliograph, as a script for **SharpCap** (IronPython), designed for
+mounts with **fixed speeds**, such as **OnStep**.
 
-Interface em **English · Português · Français · Italiano** (seletor de idioma na própria janela).
+The program window is available in **English, Portuguese, French and Italian** (language selector in the window).
 
-Duas versões:
+There are two versions:
 
-| Arquivo | Para quem |
+| File | For whom |
 |---|---|
-| `pySolex_Scan.py` | Quem captura com o **SharpCap Pro**: o script controla câmera **e** montagem |
-| `pySolex_Scan_standalone.py` | Quem captura com **outro programa** (FireCapture, ASICap, SharpCap sem scripting…): controla só a **montagem** (ASCOM) e confere os SER gravados |
+| `pySolex_Scan.py` (v1.5.0) | You capture with **SharpCap Pro**: the script controls the camera **and** the mount |
+| `pySolex_Scan_standalone.py` (v1.4.1) | You capture with **another program** (FireCapture, ASICap, SharpCap without scripting…): it controls only the **mount** (ASCOM) and checks the recorded SER files |
 
-## O que o programa faz
+## What it does (SharpCap version)
 
-| Função | Descrição |
+| Function | Description |
 |---|---|
-| **1) Planejar** | Mede a taxa de quadros real e, na primeira vez, atravessa o Sol uma vez em cada sentido para **medir a velocidade real da montagem**. Escolhe o comando adequado a cada sentido e ajusta o limite de quadros do SharpCap |
-| **2) Varrer AR+ / AR−** | Sai do disco sem gravar, grava o disco inteiro e **para sozinho** quando o Sol sai da fenda: **AR+ = a favor** do movimento aparente do Sol, **AR− = contra** |
-| **PARAR** | Para montagem e gravação |
-| **Sequência** | N varreduras automáticas: **alternando** o sentido, **sempre a favor** ou **sempre contra** o movimento aparente (nos modos de sentido único a montagem volta sem gravar, na "velocidade de retorno") |
-| **Setas** | Centragem do Sol (N/S/L/O) com velocidade configurável |
+| **1) Plan** | Measures the real frame rate and, the first time, crosses the Sun once in each direction to **measure the real speed of the mount**. It then chooses the right command for each direction and sets the SharpCap frame-rate limit |
+| **2) Scan RA+ / RA−** | Leaves the disc without recording, records the whole disc and **stops by itself** when the Sun has left the slit. **RA+ = with** the Sun's apparent motion, **RA− = against** it |
+| **Sequence** | N automatic scans: **alternating** direction, **always with** or **always against** the apparent motion (in the one-direction modes the mount goes back without recording) |
+| **Center in the frame (Dec)** | Optional: before Plan, Scan or Start, moves the mount in Dec until the solar band is in the middle of the image |
+| **Arrows** | Center the Sun (N/S/E/W) at a configurable speed |
+| **STOP** | Stops the mount and the recording |
 
-As efemérides solares (diâmetro aparente, declinação, ângulo P e B0) são calculadas internamente (Meeus).
+The start and the end of the disc are found from the **live image brightness**, not from a calculated time, so the
+whole Sun is recorded even if the real mount speed differs from the commanded one.
 
-## Requisitos
+Solar ephemerides (apparent diameter, declination, P angle and B0) are calculated internally (Meeus).
+
+## Requirements
 - SharpCap 4.x **Pro** (scripting)
-- Montagem conectada ao SharpCap (ASCOM; testado com OnStep)
-- Câmera monocromática compatível com o SharpCap
+- Mount connected to SharpCap (ASCOM)
+- Monochrome camera supported by SharpCap
 
-## Instalação
-1. Baixe `pySolex_Scan.py` (o ícone já vem embutido; `pySolex_Scan.ico` é opcional, para atalhos).
-2. No SharpCap: **Scripting → Run Script…** e escolha o arquivo.
-3. Clique no botão **pySolex-Scan** que aparece na barra do SharpCap.
-   Para carregá-lo sempre: **File → SharpCap Settings → Startup Scripts**.
+Tested with one setup: OnStep mount (through ASCOM Device Hub) and QHY183M camera. Reports from other mounts and
+cameras are very welcome: please open an [issue](https://github.com/luishca-lab/pySolex-Scan/issues).
 
-## Versão independente (stand-alone)
+## Installation
+1. Download `pySolex_Scan.py` (the icon is embedded; `pySolex_Scan.ico` is optional, for shortcuts).
+2. In SharpCap: **Scripting → Run Script…** and select the file.
+3. Click the **pySolex-Scan** button that appears in the SharpCap toolbar.
+   To load it every time: **File → SharpCap Settings → Startup Scripts**.
 
-<img src="standalone_window.png" width="600" alt="pySolex-Scan stand-alone">
+## Quick start (SharpCap version)
 
-**Requisitos:** Windows, Python 3.8+ (python.org), [ASCOM Platform](https://ascom-standards.org) e o driver ASCOM da
-sua montagem (ex.: OnStep), e o pacote `pywin32` (`pip install pywin32`).
+> **Safety:** the program moves the telescope. Stay next to the mount, close to the **STOP** button, the first time.
+> Never look at the Sun through the telescope or an unfiltered guide scope.
 
-**Executar:** dê dois cliques em `run_standalone.bat` (ou `python pySolex_Scan_standalone.py`).
-Para gerar um `.exe` que não precisa de Python, rode `build_exe.bat` (usa PyInstaller; o programa fica em `dist\pySolex-Scan.exe`).
+1. Focus and align the Sol'Ex first (for example with [pySolex-Foccus](https://github.com/luishca-lab/pySolex-Foccus)),
+   then close the other script.
+2. Set the ROI on the spectrum with the line in the center, and turn tracking on.
+3. Check the telescope focal length and the other values in the window.
+4. **Center the Sun on the slit** with the arrows. To center it along the slit automatically, check
+   **Center in the frame (Dec) at start**.
+5. Click **1) Plan** and wait 1 to 2 minutes: the mount crosses the Sun in both directions without recording.
+6. Click **2) Scan RA+** (or RA−). The mount first leaves the disc, so it is normal that it starts by moving the
+   opposite way. Then it records.
+7. For several scans, choose the sequence mode and the number of scans, and click **Start**.
+8. Process the SER files with JSol'Ex or INTI.
 
-**Como funciona:**
-1. **Choose… / Connect**: escolha e conecte a montagem pelo seletor ASCOM.
-2. Digite a **taxa de quadros real** da câmera (lida no seu programa de captura, com a ROI final), o pixel e o binning.
-3. Indique a **pasta de captura** e deixe o Sol **fora da fenda**, do lado por onde vai entrar.
-   **1) Plan**: o programa escolhe a velocidade fixa da montagem e diz qual **limite de quadros** colocar no seu programa de captura.
-4. **2) Scan**: um bipe e a mensagem **START recording** avisam para começar a gravar (com antecipação configurável);
-   ao fim do disco a montagem para sozinha e aparece **STOP recording**. A **primeira** varredura é mais longa: com ela
-   o programa mede a velocidade real da montagem. Depois clique em **Plan** de novo.
-5. **Sequence**: igual à versão do SharpCap (alternando, sempre a favor ou sempre contra), com pausa entre as passagens.
-6. O programa encontra o SER mais novo após cada varredura, grava os dados no
-   cabeçalho e **confere a velocidade real**. Também é possível conferir qualquer SER pelo botão *Check a SER…*.
+**Tips**
+- After changing the exposure or the ROI, click **Plan** again (it takes about 3 s).
+- Below about 40 frames/s, use a shorter exposure and a higher gain.
+- Record to a folder **outside** cloud services (OneDrive etc.), which can cause gaps in the recording.
+- Thick clouds during a scan can be mistaken for the edge of the Sun.
 
-A versão independente foi testada só com montagem simulada; relatos de uso são bem-vindos.
+### Centering in the frame with Dec
+The program finds the two ends of the solar band in the live image and moves Dec until the band is centered (within
+about 1.5 % of the image width). It learns the direction of the Dec axis: if the band goes the wrong way, it reverses.
+At least **one end** of the band must be visible. In a sequence, the centering is done only once, at the beginning.
+This function is new in v1.5.0 and is off by default.
 
-As configurações e o idioma ficam guardados em `%APPDATA%\pySolex_Scan_standalone.json`.
-Se o driver ASCOM não aceitar a velocidade exata, o programa usa a mais próxima permitida e avisa no registro.
+## Stand-alone version
 
-## Uso resumido (versão SharpCap)
-1. Foco e alinhamento feitos (por exemplo com o [pySolex-Foccus](https://github.com/luishca-lab/pySolex-Foccus)); feche o outro script.
-2. ROI no espectro, linha no centro, acompanhamento ligado.
-3. Use as setas para deixar o Sol **centrado na fenda**.
-4. **1) Planejar** e espere 1 a 2 minutos: a montagem atravessa o Sol nos dois sentidos, sem gravar.
-5. **2) Varrer AR+** (ou AR−). O programa primeiro sai do disco (é normal ir no sentido contrário), depois grava.
-6. Para várias passagens: escolha o modo da sequência, o número de varreduras e clique em **Iniciar**.
-7. Processe os SER no JSol'Ex ou INTI.
+<img src="standalone_window.png" width="600" alt="pySolex-Scan stand-alone window">
 
-Se mudar a exposição ou a ROI, clique em **Planejar** de novo (leva ~3 s). Com menos de ~40 quadros/s, diminua a
-exposição e aumente o ganho. Grave em uma pasta **fora** de serviços de nuvem (OneDrive etc.), que podem causar falhas.
+**Requirements:** Windows, Python 3.8+ (python.org), the [ASCOM Platform](https://ascom-standards.org), the ASCOM
+driver of your mount and the `pywin32` package (`pip install pywin32`).
 
-## Parâmetros padrão (editáveis na janela)
-Focal do telescópio 500 mm, colimadora 80 mm, objetiva 125 mm, velocidades fixas 0,25 · 0,5 · 1 · 2 · 4 · 8 ×,
-velocidade de retorno 8 ×, margem 8 % do diâmetro no fim da varredura (15 % na versão independente).
-Largura da fenda: lida do campo *Instrumento* ("slit 7 um"); o passo da varredura é de até meia fenda.
+**Run it:** double-click `run_standalone.bat` (or `python pySolex_Scan_standalone.py`).
+To build an `.exe` that does not need Python, run `build_exe.bat` (it uses PyInstaller; the program is created in
+`dist\pySolex-Scan.exe`).
 
-## Histórico
-**v1.4.1** – corrige as varreduras interrompidas antes do fim do disco:
-- a velocidade real da montagem agora é **medida**; a caixa *+1×*, que estava errada, foi eliminada;
-- a gravação termina pelo **brilho ao vivo**, e não por tempo calculado (versão SharpCap);
-- pausas curtas da câmera não interrompem mais a varredura;
-- passo de até meia largura de fenda (antes, sempre 1 pixel, o que exigia velocidades lentas demais);
-- versão independente: aprende a velocidade real com os SER gravados e corrige a conferência, que dava 11–15 % a mais.
+**How it works:**
+1. **Choose… / Connect**: select and connect the mount with the ASCOM chooser.
+2. Type the **real frame rate** of the camera (read it in your capture program, with the final ROI), the pixel size and
+   the binning.
+3. Set the **capture folder** and put the Sun **outside the slit**, on the side from which it will enter.
+   **1) Plan**: the program chooses the fixed mount speed and tells you which **frame-rate limit** to set in your
+   capture program.
+4. **2) Scan**: a beep and the message **START recording** tell you when to start; when the scan ends the mount stops
+   and **STOP recording** appears. The **first** scan is longer, because it is used to measure the real mount speed.
+   Then click **Plan** again.
+5. **Sequence**: as in the SharpCap version, with a pause between scans.
+6. After each scan the program finds the newest SER file, writes the observation data in its header and **checks the
+   real speed**. Any SER file can also be checked with *Check a SER…*.
 
-**v1.2.1** – primeira versão pública. Não recomendada: pode gravar só parte do disco.
+This version has no access to the camera image, so its scans end after a **calculated time**, based on the measured
+mount speed. It has been tested only with a simulated mount.
 
-## Autoria
-© 2026 **Prof. Dr. Luis Humberto C. Andrade** e **Sandro Marcio Lima** — Grupo de Espectroscopia Óptica e Fototérmica (GEOF),
-Universidade Estadual de Mato Grosso do Sul (UEMS), Dourados-MS, Brasil.
+Settings and language are stored in `%APPDATA%\pySolex_Scan_standalone.json`. If the ASCOM driver does not accept the
+exact speed, the program uses the nearest allowed one and says so in the log.
 
-Programa desenvolvido com o auxílio da inteligência artificial **Claude (Anthropic)**.
+## Default parameters (editable in the window)
+Telescope focal length 500 mm, collimator 80 mm, camera lens 125 mm, fixed speeds 0.25 · 0.5 · 1 · 2 · 4 · 8 ×, return
+speed 8 ×, margin of 8 % of the solar diameter at the end of the scan (15 % in the stand-alone version).
+The slit width is read from the *Instrument* field ("slit 7 um"); the scan step is up to half the slit width.
 
-Licença MIT (ver `LICENSE`).
+## Changelog
+**v1.5.0** (SharpCap version)
+- New option: center the Sun in the frame with Dec before Plan, Scan or Start.
+- README in English.
+
+**v1.4.1** – fixes scans that stopped before the end of the disc
+- The real mount speed is now **measured**; the *+1×* option, which was wrong, has been removed.
+- Recording ends from the **live brightness**, not after a calculated time (SharpCap version).
+- Short camera pauses no longer interrupt the scan.
+- Scan step of up to half the slit width (before: always 1 pixel, which required speeds that were too slow).
+- Stand-alone version: learns the real speed from the recorded SER files; the speed check, which read 11–15 % too high,
+  has been corrected.
+
+**v1.2.1** – first public version. Not recommended: it can record only part of the disc.
+
+## Authors
+© 2026 **Prof. Dr. Luis Humberto C. Andrade** and **Sandro Marcio Lima** — Optical and Photothermal Spectroscopy Group
+(GEOF), State University of Mato Grosso do Sul (UEMS), Dourados-MS, Brazil.
+
+Developed with the assistance of the artificial intelligence **Claude (Anthropic)**.
+
+MIT License (see `LICENSE`).
+
+## How to cite
+Andrade, L. H. C.; Lima, S. M. *pySolex-Scan: automatic scan for the Sol'Ex spectroheliograph* (v1.5.0). Zenodo, 2026.
+https://doi.org/10.5281/zenodo.25459979
 
 ---
-**English:** pySolex-Scan is a SharpCap (IronPython) script (plus a stand-alone Windows version that drives
-the mount through ASCOM while any capture software records) that automates Sol'Ex spectroheliograph scans for mounts
-with fixed speeds (e.g. OnStep). It measures the real frame rate and the real mount speed, picks the best fixed speed for
-each direction, and scans with or against the Sun's apparent motion (single scans or automatic sequences), recording
-until the Sun has left the slit. v1.4.1 fixes scans that stopped before the end of the disc. Interface in English, Portuguese, French and Italian.
-Developed by L. H. C. Andrade and S. M. Lima with the assistance of Claude (Anthropic). MIT License.
+**Français :** pySolex-Scan est un script SharpCap qui automatise les balayages du spectrohéliographe Sol'Ex pour les
+montures à vitesses fixes (p. ex. OnStep). Il mesure la vitesse réelle de la monture et enregistre le disque entier.
+Interface en français.
 
-**Français :** pySolex-Scan est un script SharpCap (IronPython) qui automatise les balayages du spectrohéliographe
-Sol'Ex pour les montures à vitesses fixes (p. ex. OnStep), dans le sens ou contre le mouvement apparent du Soleil,
-avec vérification de la vitesse réelle. Interface en anglais, portugais, français et italien.
-
-**Italiano:** pySolex-Scan è uno script per SharpCap (IronPython) che automatizza le scansioni dello spettroeliografo
-Sol'Ex per montature a velocità fisse (es. OnStep), a favore o contro il moto apparente del Sole, con verifica della
-velocità reale. Interfaccia in inglese, portoghese, francese e italiano.
-
-## Como citar
-Andrade, L. H. C.; Lima, S. M. *pySolex-Scan: automatic scan for the Sol'Ex spectroheliograph* (v1.4.1). Zenodo, 2026. https://doi.org/10.5281/zenodo.25459980
+**Italiano:** pySolex-Scan è uno script per SharpCap che automatizza le scansioni dello spettroeliografo Sol'Ex per
+montature a velocità fisse (es. OnStep). Misura la velocità reale della montatura e registra l'intero disco.
+Interfaccia in italiano.
