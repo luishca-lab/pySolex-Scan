@@ -147,3 +147,5 @@ Interface en français.
 **Italiano:** pySolex-Scan è uno script per SharpCap che automatizza le scansioni dello spettroeliografo Sol'Ex per
 montature a velocità fisse (es. OnStep). Misura la velocità reale della montatura e registra l'intero disco.
 Interfaccia in italiano.
+
+**⬇ Download / Télécharger / Baixar / Scarica:** open [pySolex_Scan.py](https://github.com/luishca-lab/pySolex-Scan/blob/main/pySolex_Scan.py) and click the **Download raw file** icon (down arrow, top right).
