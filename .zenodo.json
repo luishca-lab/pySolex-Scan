@@ -1,0 +1,12 @@
+{
+  "title": "pySolex-Scan: automatic scan for the Sol'Ex spectroheliograph",
+  "upload_type": "software",
+  "license": "MIT",
+  "access_right": "open",
+  "description": "<p>Automatic scanning for the Sol'Ex spectroheliograph: a SharpCap (IronPython) script, plus a stand-alone Windows version, for mounts with fixed speeds such as OnStep. It measures the real frame rate and the real mount speed, chooses the scan speed and records the whole solar disc. Interface in English, Portuguese, French and Italian.</p>",
+  "creators": [
+    {"name": "Andrade, Luis Humberto C.", "affiliation": "Universidade Estadual de Mato Grosso do Sul (UEMS), Dourados-MS, Brazil"},
+    {"name": "Lima, Sandro Marcio", "affiliation": "Universidade Estadual de Mato Grosso do Sul (UEMS), Dourados-MS, Brazil"}
+  ],
+  "keywords": ["Sol'Ex", "spectroheliograph", "solar astronomy", "SharpCap", "ASCOM", "OnStep"]
+}
